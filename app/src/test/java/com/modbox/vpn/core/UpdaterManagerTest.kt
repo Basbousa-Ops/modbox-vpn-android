@@ -42,7 +42,7 @@ class UpdaterManagerTest {
     fun defaultUpdateUrlUsesGitHubReleasesAndMigratesLegacyVpsUrl() {
         assertFalse(UpdaterManager.DEFAULT_APP_UPDATE_URL.contains("updates.elhadary.cfd"))
         assertEquals(
-            "https://github.com/${UpdaterManager.DEFAULT_GITHUB_REPO}/releases/latest/download/manifest.json",
+            "https://github.com/${UpdaterManager.DEFAULT_GITHUB_REPO}/releases/latest/download/manifest-android.json",
             UpdaterManager.DEFAULT_APP_UPDATE_URL
         )
         assertTrue(UpdaterManager.isLegacyVpsUrl("https://updates.elhadary.cfd/manifest.json"))
@@ -51,8 +51,8 @@ class UpdaterManagerTest {
             UpdaterManager.normalizeAppUpdateUrl("https://updates.elhadary.cfd/manifest.json")
         )
         assertEquals(
-            "https://github.com/custom-org/modbox-vpn-android/releases/latest/download/manifest.json",
-            UpdaterManager.normalizeAppUpdateUrl("https://updates.elhadary.cfd/manifest.json", repo = "custom-org/modbox-vpn-android")
+            "https://github.com/custom-org/modbox-vpn/releases/latest/download/manifest-android.json",
+            UpdaterManager.normalizeAppUpdateUrl("https://updates.elhadary.cfd/manifest.json", repo = "custom-org/modbox-vpn")
         )
         assertEquals(
             "https://github.com/custom-org/custom-repo/releases/latest/download/manifest.json",

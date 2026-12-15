@@ -24,9 +24,9 @@ import java.net.URL
 import java.security.MessageDigest
 
 object UpdaterManager {
-    const val DEFAULT_GITHUB_REPO = "Basbousa-Ops/modbox-vpn-android"
+    const val DEFAULT_GITHUB_REPO = "Basbousa-Ops/modbox-vpn"
     const val GITHUB_APP_REPO = DEFAULT_GITHUB_REPO
-    const val DEFAULT_APP_UPDATE_URL = "https://github.com/$DEFAULT_GITHUB_REPO/releases/latest/download/manifest.json"
+    const val DEFAULT_APP_UPDATE_URL = "https://github.com/$DEFAULT_GITHUB_REPO/releases/latest/download/manifest-android.json"
     const val LEGACY_VPS_HOST = "updates.elhadary.cfd"
     const val TUNNEL_CURRENT = "2.21.0"
 
@@ -54,7 +54,7 @@ object UpdaterManager {
         val cleanRepo = repo.trim().trim('/')
         if (trimmed.isEmpty() || isLegacyVpsUrl(trimmed)) {
             val targetRepo = if (cleanRepo.contains("/")) cleanRepo else DEFAULT_GITHUB_REPO
-            return "https://github.com/$targetRepo/releases/latest/download/manifest.json"
+            return "https://github.com/$targetRepo/releases/latest/download/manifest-android.json"
         }
         return trimmed
     }
