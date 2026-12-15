@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.ModBoxVPN" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowBackground">#0B0D12</item>
+        <item name="android:statusBarColor">#0B0D12</item>
+        <item name="android:navigationBarColor">#121620</item>
+    </style>
+</resources>

@@ -1,0 +1,40 @@
+# Gradle & Kotlin caches
+.gradle/
+.kotlin/
+build/
+app/build/
+*/build/
+
+# Distribution & binary artifacts
+dist/
+*.apk
+*.aab
+*.ap_
+*.idsig
+*.dex
+
+# Local config, keystores & secrets
+local.properties
+*.jks
+*.keystore
+*.key
+*.pem
+*.p12
+.env
+.env.*
+
+# Crash logs & temp files
+*.log
+hs_err_pid*
+replay_pid*
+.venv/
+data/
+__pycache__/
+.pytest_cache/
+
+# IDE & OS files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
