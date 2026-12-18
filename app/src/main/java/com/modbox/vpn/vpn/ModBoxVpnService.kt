@@ -25,6 +25,7 @@ import com.modbox.vpn.core.CoreBinaryManager
 import com.modbox.vpn.core.CoreProcessUtils
 import com.modbox.vpn.core.GlobalBandwidthRelay
 import com.modbox.vpn.core.MasqueRelayManager
+import com.modbox.vpn.core.RealityFailoverHelper
 import com.modbox.vpn.core.RouteUtils
 import com.modbox.vpn.core.SshPayloadRelay
 import com.modbox.vpn.data.AppRepository
@@ -32,6 +33,8 @@ import com.modbox.vpn.model.ConnectionPhase
 import com.modbox.vpn.model.ServerProfile
 import hev.htproxy.TProxyService
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -43,6 +46,8 @@ import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class ModBoxVpnService : VpnService() {
 
@@ -91,14 +96,32 @@ class ModBoxVpnService : VpnService() {
         }
     }
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            AppRepository.addLog("ERROR", "VPN service coroutine error: ${throwable.javaClass.simpleName}: ${throwable.message}")
+        }
+    }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineExceptionHandler)
+    private val tunnelMutex = Mutex()
+    private val tproxyLock = Any()
+    private val tproxyRunning = AtomicBoolean(false)
     private var tunInterface: ParcelFileDescriptor? = null
     private var singboxProcess: Process? = null
     @Volatile
     private var singboxPid: Int? = null
     private var statsJob: Job? = null
+    private var healthJob: Job? = null
     private var logJob: Job? = null
     private var connectJob: Job? = null
+    private val sessionCounter = AtomicLong(0L)
+    @Volatile
+    private var activeSessionId: Long = 0L
+    @Volatile
+    private var failoverInProgress: Boolean = false
+    @Volatile
+    private var activePort: Int = 0
+    @Volatile
+    private var failoverActive: Boolean = false
     private var currentProfileName: String = ""
     private var sshPayloadRelay: SshPayloadRelay? = null
     private val extraSshPayloadRelays = mutableListOf<SshPayloadRelay>()
@@ -151,12 +174,14 @@ class ModBoxVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DISCONNECT -> {
+                connectJob?.cancel()
                 serviceScope.launch {
                     stopTunnel(updateState = true)
                     stopSelf()
                 }
             }
             ACTION_RECONNECT -> {
+                promoteForeground(getString(R.string.vpn_notif_connecting, currentProfileName.ifBlank { "ModBox VPN" }))
                 connectJob?.cancel()
                 connectJob = serviceScope.launch {
                     stopTunnel(updateState = false)
@@ -165,6 +190,7 @@ class ModBoxVpnService : VpnService() {
                 }
             }
             else -> {
+                promoteForeground(getString(R.string.vpn_notif_connecting, currentProfileName.ifBlank { "ModBox VPN" }))
                 connectJob?.cancel()
                 connectJob = serviceScope.launch {
                     stopTunnel(updateState = false)
@@ -177,6 +203,7 @@ class ModBoxVpnService : VpnService() {
 
     override fun onRevoke() {
         AppRepository.addLog("VPN", "VPN permission revoked by system.")
+        connectJob?.cancel()
         serviceScope.launch {
             stopTunnel(updateState = true)
             stopSelf()
@@ -185,16 +212,96 @@ class ModBoxVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        runBlocking { stopTunnel(updateState = true) }
+        teardownFastOnMainThread()
         serviceScope.cancel()
         super.onDestroy()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        AppRepository.addLog("VPN", "App task removed; tearing down VPN tunnel and core processes.")
-        runBlocking { stopTunnel(updateState = true) }
-        stopSelf()
+        AppRepository.addLog("VPN", "App task removed; keeping VPN tunnel alive in background.")
         super.onTaskRemoved(rootIntent)
+    }
+
+    private fun teardownFastOnMainThread() {
+        activeSessionId = sessionCounter.incrementAndGet()
+        failoverInProgress = false
+        failoverActive = false
+        activePort = 0
+        tproxyRunning.set(false)
+
+        connectJob?.cancel()
+        connectJob = null
+        healthJob?.cancel()
+        healthJob = null
+        statsJob?.cancel()
+        statsJob = null
+        logJob?.cancel()
+        logJob = null
+
+        unregisterUnderlyingNetworkCallback()
+
+        val pfd = tunInterface
+        tunInterface = null
+        val proc = singboxProcess
+        val trackedPid = singboxPid
+        singboxProcess = null
+        singboxPid = null
+        val primarySsh = sshPayloadRelay
+        sshPayloadRelay = null
+        val extraSsh = synchronized(extraSshPayloadRelays) {
+            extraSshPayloadRelays.toList().also { extraSshPayloadRelays.clear() }
+        }
+        val masqueRelays = synchronized(activeMasqueRelays) {
+            activeMasqueRelays.toList().also { activeMasqueRelays.clear() }
+        }
+        val capRelay = globalBandwidthRelay
+        if (activeGlobalRelay === capRelay) {
+            activeGlobalRelay = null
+        }
+        globalBandwidthRelay = null
+        lastNotifContent = ""
+        lastNotifAtMs = 0L
+
+        runCatching { proc?.destroyForcibly() }
+        runCatching { pfd?.close() }
+
+        AppRepository.updateVpnState {
+            it.copy(
+                phase = ConnectionPhase.DISCONNECTED,
+                connectedSince = 0L,
+                upSpeedBps = 0L,
+                downSpeedBps = 0L,
+                errorMessage = null
+            )
+        }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching { ModBoxTileService.requestUpdate(this) }
+
+        val appFilesDir = filesDir
+        Thread {
+            synchronized(tproxyLock) {
+                runCatching {
+                    if (TProxyService.TProxyIsRunning()) {
+                        TProxyService.TProxyStopService()
+                    }
+                }
+            }
+            if (trackedPid != null) {
+                runCatching {
+                    CoreProcessUtils.killPidIfMatching(trackedPid, listOf("libsingbox.so", "/bin/sing-box"))
+                }
+            }
+            runCatching { CoreProcessUtils.deletePidFile(CoreProcessUtils.singboxPidFile(appFilesDir)) }
+            runCatching { primarySsh?.stop() }
+            for (relay in extraSsh) { runCatching { relay.stop() } }
+            for (relay in masqueRelays) { runCatching { relay.stop() } }
+            runCatching { capRelay?.stop() }
+            runCatching { CoreProcessUtils.killOrphanedCoreProcesses(appFilesDir) }
+        }.apply {
+            name = "modbox-fast-teardown"
+            isDaemon = true
+            start()
+        }
     }
 
     private fun isValidPhysicalNetwork(cm: ConnectivityManager, network: Network?): Boolean {
@@ -375,7 +482,11 @@ class ModBoxVpnService : VpnService() {
         }
     }
 
-    private suspend fun startTunnel() {
+    private suspend fun startTunnel() = tunnelMutex.withLock {
+        startTunnelLocked()
+    }
+
+    private suspend fun startTunnelLocked() {
         AppRepository.awaitInitialized()
         val reaped = CoreProcessUtils.killOrphanedCoreProcesses(filesDir)
         if (reaped > 0) {
@@ -391,6 +502,11 @@ class ModBoxVpnService : VpnService() {
             stopSelf()
             return
         }
+        val sessionId = sessionCounter.incrementAndGet()
+        activeSessionId = sessionId
+        failoverInProgress = false
+        activePort = profile.port
+        failoverActive = false
         currentProfileName = profile.name
         promoteForeground(getString(R.string.vpn_notif_connecting, profile.name))
         AppRepository.resetTrafficHistory()
@@ -422,7 +538,7 @@ class ModBoxVpnService : VpnService() {
                 sshRelayPort = port
             }
         } catch (e: Exception) {
-            failAndStop("SSH payload relay error: ${e.message}")
+            failAndStopLocked("SSH payload relay error: ${e.message}")
             return
         }
 
@@ -464,7 +580,7 @@ class ModBoxVpnService : VpnService() {
                 }
                 masqueRelayPorts[mp.id] = port
             } catch (e: Exception) {
-                failAndStop("WARP MASQUE relay error (${mp.name}): ${e.message}")
+                failAndStopLocked("WARP MASQUE relay error (${mp.name}): ${e.message}")
                 return
             }
         }
@@ -521,7 +637,7 @@ class ModBoxVpnService : VpnService() {
                 globalBandwidthRelay = capRelay
                 activeGlobalRelay = capRelay
             } catch (e: Exception) {
-                failAndStop("Global bandwidth limiter error: ${e.message}")
+                failAndStopLocked("Global bandwidth limiter error: ${e.message}")
                 return
             }
         }
@@ -542,74 +658,104 @@ class ModBoxVpnService : VpnService() {
             AppRepository.addLog("DNS", "Pre-resolved ${preResolvedHosts.size} server hostname(s) via physical network.")
         }
 
-        try {
-            val configJson = ConfigBuilder.buildConfigJson(
-                profile = profile,
-                engine = engine,
-                splitTunnel = split,
-                ruleSetsDir = AppRepository.ruleSetsDir,
-                cacheDbFile = cacheDb,
-                clashSecret = clashSecret,
-                sshPayloadRelayPort = sshRelayPort,
-                globalCapRelayPort = capRelayPort,
-                globalCapUpstreamPort = capUpstreamPort,
-                extraProfiles = allProfiles,
-                extraSshRelayPorts = extraSshRelayPorts,
-                masqueRelayPorts = masqueRelayPorts,
-                physicalDnsServers = physicalDnsServers,
-                preResolvedHosts = preResolvedHosts
-            )
-            configFile.writeText(configJson, Charsets.UTF_8)
-            AppRepository.setLastGeneratedConfigJson(configJson)
-            val activeSplitNames = referencedSplitIds.mapNotNull { profilesById[it]?.name }
-            val splitSuffix = if (activeSplitNames.isNotEmpty()) {
-                " + ${activeSplitNames.size} split config(s): ${activeSplitNames.joinToString(", ")}"
-            } else ""
-            AppRepository.addLog("VPN", "Generated sing-box config for ${profile.name} (${profile.protocol.uppercase()})$splitSuffix.")
-        } catch (e: Exception) {
-            failAndStop("Config build error: ${e.message}")
-            return
-        }
-
         val singboxBin = CoreBinaryManager.resolveSingboxBinary(applicationContext)
         if (!singboxBin.exists()) {
-            failAndStop("sing-box binary missing (${singboxBin.absolutePath})")
+            failAndStopLocked("sing-box binary missing (${singboxBin.absolutePath})")
             return
         }
         val coreOrigin = if (CoreBinaryManager.isUsingDynamicSingbox(applicationContext)) "dynamic" else "bundled"
-        AppRepository.addLog("VPN", "Starting $coreOrigin sing-box binary (${singboxBin.name})...")
+        val activeSplitNames = referencedSplitIds.mapNotNull { profilesById[it]?.name }
+        val splitSuffix = if (activeSplitNames.isNotEmpty()) {
+            " + ${activeSplitNames.size} split config(s): ${activeSplitNames.joinToString(", ")}"
+        } else ""
 
-        // Launch sing-box subprocess
-        try {
-            val pb = ProcessBuilder(singboxBin.absolutePath, "run", "-c", configFile.absolutePath, "-D", filesDir.absolutePath)
-                .redirectErrorStream(true)
-            val proc = pb.start()
-            singboxProcess = proc
-            val spawnedPid = CoreProcessUtils.extractPid(proc)
-            singboxPid = spawnedPid
-            CoreProcessUtils.writePidFile(CoreProcessUtils.singboxPidFile(filesDir), spawnedPid)
-            logJob = serviceScope.launch {
-                try {
-                    proc.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                        lines.forEach { line ->
-                            AppRepository.addLog("CORE", line)
+        suspend fun buildAndStartSingbox(targetProfile: ServerProfile): String? {
+            val configJson = try {
+                ConfigBuilder.buildConfigJson(
+                    profile = targetProfile,
+                    engine = engine,
+                    splitTunnel = split,
+                    ruleSetsDir = AppRepository.ruleSetsDir,
+                    cacheDbFile = cacheDb,
+                    clashSecret = clashSecret,
+                    sshPayloadRelayPort = sshRelayPort,
+                    globalCapRelayPort = capRelayPort,
+                    globalCapUpstreamPort = capUpstreamPort,
+                    extraProfiles = allProfiles,
+                    extraSshRelayPorts = extraSshRelayPorts,
+                    masqueRelayPorts = masqueRelayPorts,
+                    physicalDnsServers = physicalDnsServers,
+                    preResolvedHosts = preResolvedHosts
+                )
+            } catch (e: Exception) {
+                AppRepository.addLog("ERROR", "Config build error: ${e.message}")
+                return null
+            }
+            configFile.writeText(configJson, Charsets.UTF_8)
+            AppRepository.setLastGeneratedConfigJson(configJson)
+            AppRepository.addLog(
+                "VPN",
+                "Generated sing-box config for ${targetProfile.name} (${targetProfile.protocol.uppercase()}:${targetProfile.port})$splitSuffix."
+            )
+            AppRepository.addLog("VPN", "Starting $coreOrigin sing-box binary (${singboxBin.name})...")
+            return try {
+                val pb = ProcessBuilder(singboxBin.absolutePath, "run", "-c", configFile.absolutePath, "-D", filesDir.absolutePath)
+                    .redirectErrorStream(true)
+                val proc = pb.start()
+                singboxProcess = proc
+                val spawnedPid = CoreProcessUtils.extractPid(proc)
+                singboxPid = spawnedPid
+                CoreProcessUtils.writePidFile(CoreProcessUtils.singboxPidFile(filesDir), spawnedPid)
+                logJob?.cancel()
+                logJob = serviceScope.launch {
+                    try {
+                        proc.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                            lines.forEach { line ->
+                                AppRepository.addLog("CORE", line)
+                            }
                         }
+                    } catch (_: Exception) {
                     }
-                } catch (_: Exception) {
                 }
+                waitForClashApi(proc, engine.clashApiPort, clashSecret, timeoutMs = 10_000)
+            } catch (e: Exception) {
+                AppRepository.addLog("ERROR", "Failed to start sing-box: ${e.message}")
+                null
             }
+        }
 
-            val version = waitForClashApi(proc, engine.clashApiPort, clashSecret, timeoutMs = 10_000)
-            if (version == null) {
-                failAndStop("sing-box failed to start. Check Live Logs for details.")
-                return
+        val fallbackProfile = RealityFailoverHelper.resolveFallbackProfile(profile, allProfiles)
+        val connectOutcome = RealityFailoverHelper.executeWithConnectFailover(
+            primary = profile,
+            fallback = fallbackProfile,
+            attemptConnect = { target -> buildAndStartSingbox(target) },
+            verifyConnectivity = { _, _ ->
+                val probeProc = singboxProcess
+                probeProc != null && probeProc.isAlive && verifyOutboundConnectivity(
+                    clashApiPort = engine.clashApiPort,
+                    clashSecret = clashSecret,
+                    mixedPort = engine.mixedPort,
+                    splitMode = split.mode.lowercase()
+                )
+            },
+            cleanupFailedAttempt = { _, _ -> stopSingboxProcessOnly() },
+            onFailover = { fromPort, toPort ->
+                AppRepository.addLog(
+                    "VPN",
+                    "Primary port $fromPort failed connectivity check; failing over to alternate port $toPort..."
+                )
             }
-            AppRepository.addLog("VPN", "sing-box ready ($version) on 127.0.0.1:${engine.mixedPort}")
-            AppRepository.updateVpnState { it.copy(coreVersion = version) }
-        } catch (e: Exception) {
-            failAndStop("Failed to start sing-box: ${e.message}")
+        )
+        if (!connectOutcome.connected) {
+            failAndStopLocked(connectOutcome.error ?: "Tunnel started but outbound internet probe failed. Check server or network.")
             return
         }
+        activePort = connectOutcome.activePort
+        failoverActive = connectOutcome.failoverActive
+        val version = connectOutcome.value ?: "sing-box"
+        val failoverNote = if (failoverActive) " [failover port $activePort]" else ""
+        AppRepository.addLog("VPN", "sing-box ready ($version) on 127.0.0.1:${engine.mixedPort}$failoverNote")
+        AppRepository.updateVpnState { it.copy(coreVersion = version) }
 
         val warpIpv6Active = engine.warpPreferIpv6 && (AppRepository.isWarpProfile(profile) || warpProfile != null)
         val enableTunIpv6 = !engine.blockIpv6 || warpIpv6Active
@@ -677,29 +823,23 @@ class ModBoxVpnService : VpnService() {
                 builder.setMetered(false)
             }
 
-            // Per-app split tunneling + bulletproof self-bypass to prevent routing loops
+            // Per-app split tunneling + bulletproof self-bypass & system bypass (ADB/Settings)
             val splitMode = split.mode.lowercase()
-            val selectedApps = split.appPackages.filter { it != packageName }.distinct()
+            val selectedApps = RouteUtils.filterAppPackages(split.appPackages, packageName)
             if (splitMode == "proxy_only" && selectedApps.isNotEmpty()) {
                 for (pkg in selectedApps) {
-                    try {
-                        builder.addAllowedApplication(pkg)
-                    } catch (_: Exception) {
-                    }
+                    runCatching { builder.addAllowedApplication(pkg) }
                 }
                 AppRepository.addLog("VPN", "Per-app mode: Proxy Only (${selectedApps.size} app(s)).")
             } else {
-                // Always exclude ModBox VPN (and its child sing-box/usque processes!) from TUN
-                try {
-                    builder.addDisallowedApplication(packageName)
-                } catch (_: Exception) {
+                // Always exclude ModBox VPN (and its child sing-box/usque processes!) and system ADB/Settings from TUN
+                runCatching { builder.addDisallowedApplication(packageName) }
+                for (sysPkg in RouteUtils.SYSTEM_BYPASS_PACKAGES) {
+                    runCatching { builder.addDisallowedApplication(sysPkg) }
                 }
                 if (splitMode == "bypass" && selectedApps.isNotEmpty()) {
                     for (pkg in selectedApps) {
-                        try {
-                            builder.addDisallowedApplication(pkg)
-                        } catch (_: Exception) {
-                        }
+                        runCatching { builder.addDisallowedApplication(pkg) }
                     }
                     AppRepository.addLog("VPN", "Per-app mode: Bypass (${selectedApps.size} app(s) excluded).")
                 }
@@ -707,7 +847,7 @@ class ModBoxVpnService : VpnService() {
 
             builder.establish() ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
         } catch (e: Exception) {
-            failAndStop("TUN setup failed: ${e.message}")
+            failAndStopLocked("TUN setup failed: ${e.message}")
             return
         }
         tunInterface = pfd
@@ -742,31 +882,25 @@ class ModBoxVpnService : VpnService() {
                 """.trimIndent(),
                 Charsets.UTF_8
             )
-            val started = TProxyService.TProxyStartService(tproxyConf.absolutePath, pfd.fd)
+            val started = synchronized(tproxyLock) {
+                val ok = TProxyService.TProxyStartService(tproxyConf.absolutePath, pfd.fd)
+                if (ok) tproxyRunning.set(true)
+                ok
+            }
             if (!started) {
-                failAndStop("hev-socks5-tunnel failed to start on TUN fd=${pfd.fd}")
+                failAndStopLocked("hev-socks5-tunnel failed to start on TUN fd=${pfd.fd}")
                 return
             }
             AppRepository.addLog("TUN", "hev-socks5-tunnel attached to TUN (MTU=${engine.tunMtu}) -> 127.0.0.1:${engine.mixedPort}")
         } catch (e: Exception) {
-            failAndStop("TUN bridge error: ${e.message}")
+            failAndStopLocked("TUN bridge error: ${e.message}")
             return
         }
 
-        // Verify real outbound tunnel connectivity before marking CONNECTED
+        // Ensure sing-box remained alive during TUN setup before marking CONNECTED
         val probeProc = singboxProcess
         if (probeProc == null || !probeProc.isAlive) {
-            failAndStop("sing-box exited before connectivity verification.")
-            return
-        }
-        val probeOk = verifyOutboundConnectivity(
-            clashApiPort = engine.clashApiPort,
-            clashSecret = clashSecret,
-            mixedPort = engine.mixedPort,
-            splitMode = split.mode.lowercase()
-        )
-        if (!probeOk) {
-            failAndStop("Tunnel started but outbound internet probe failed. Check server or network.")
+            failAndStopLocked("sing-box exited before connectivity verification.")
             return
         }
 
@@ -781,6 +915,72 @@ class ModBoxVpnService : VpnService() {
         updateNotification(getString(R.string.vpn_notif_connected, currentProfileName), force = true)
         ModBoxTileService.requestUpdate(this)
         startStatsLoop()
+
+        // Launch session-scoped runtime stall watchdog when connected on primary port 443
+        if (!failoverActive && fallbackProfile != null) {
+            healthJob?.cancel()
+            healthJob = serviceScope.launch {
+                RealityFailoverHelper.runStallWatchdog(
+                    intervalMs = RealityFailoverHelper.DEFAULT_WATCHDOG_INTERVAL_MS,
+                    failureThreshold = RealityFailoverHelper.DEFAULT_STALL_FAILURE_THRESHOLD,
+                    isSessionActive = { activeSessionId == sessionId },
+                    probe = {
+                        verifyOutboundConnectivity(
+                            clashApiPort = engine.clashApiPort,
+                            clashSecret = clashSecret,
+                            mixedPort = engine.mixedPort,
+                            splitMode = split.mode.lowercase()
+                        )
+                    },
+                    onStallDetected = {
+                        if (activeSessionId != sessionId) {
+                            true
+                        } else {
+                            failoverInProgress = true
+                            try {
+                                AppRepository.addLog(
+                                    "VPN",
+                                    "Runtime stall detected on port ${profile.port}; failing over to port ${fallbackProfile.port}..."
+                                )
+                                stopSingboxProcessOnly()
+                                if (activeSessionId != sessionId) {
+                                    true
+                                } else {
+                                    val newVer = buildAndStartSingbox(fallbackProfile)
+                                    val alive = singboxProcess?.isAlive == true
+                                    val ok = newVer != null && alive && verifyOutboundConnectivity(
+                                        clashApiPort = engine.clashApiPort,
+                                        clashSecret = clashSecret,
+                                        mixedPort = engine.mixedPort,
+                                        splitMode = split.mode.lowercase()
+                                    )
+                                    if (ok && activeSessionId == sessionId) {
+                                        activePort = fallbackProfile.port
+                                        failoverActive = true
+                                        AppRepository.updateVpnState { it.copy(coreVersion = newVer) }
+                                        AppRepository.addLog(
+                                            "VPN",
+                                            "Runtime failover to port ${fallbackProfile.port} succeeded."
+                                        )
+                                        true
+                                    } else {
+                                        stopSingboxProcessOnly()
+                                        false
+                                    }
+                                }
+                            } finally {
+                                failoverInProgress = false
+                            }
+                        }
+                    },
+                    onFailoverFailed = {
+                        if (activeSessionId == sessionId) {
+                            failAndStop("Tunnel stalled on port ${profile.port} and fallback port ${fallbackProfile.port} also failed.")
+                        }
+                    }
+                )
+            }
+        }
     }
 
     private suspend fun verifyOutboundConnectivity(
@@ -899,13 +1099,19 @@ class ModBoxVpnService : VpnService() {
 
                 val proc = singboxProcess
                 if (proc == null || !proc.isAlive) {
+                    if (failoverInProgress) {
+                        continue
+                    }
                     AppRepository.addLog("ERROR", "sing-box core exited unexpectedly.")
                     stopTunnel(updateState = true, errorMsg = "Core exited unexpectedly")
                     stopSelf()
                     return@launch
                 }
                 try {
-                    val stats = TProxyService.TProxyGetStats()
+                    if (!tproxyRunning.get()) continue
+                    val stats = synchronized(tproxyLock) {
+                        if (tproxyRunning.get()) TProxyService.TProxyGetStats() else null
+                    }
                     if (stats != null && stats.size >= 4) {
                         val txBytes = stats[1].coerceAtLeast(0L)
                         val rxBytes = stats[3].coerceAtLeast(0L)
@@ -944,23 +1150,63 @@ class ModBoxVpnService : VpnService() {
         }
     }
 
-    private suspend fun failAndStop(reason: String) {
+    private suspend fun failAndStop(reason: String) = tunnelMutex.withLock {
+        failAndStopLocked(reason)
+    }
+
+    private suspend fun failAndStopLocked(reason: String) {
         AppRepository.addLog("ERROR", reason)
-        stopTunnel(updateState = true, errorMsg = reason)
+        stopTunnelLocked(updateState = true, errorMsg = reason)
         stopSelf()
     }
 
-    private suspend fun stopTunnel(updateState: Boolean, errorMsg: String? = null) {
+    private suspend fun stopSingboxProcessOnly() {
+        val proc = singboxProcess
+        val trackedPid = singboxPid
+        singboxProcess = null
+        singboxPid = null
+        if (proc != null) {
+            try {
+                proc.destroy()
+                withTimeoutOrNull(1500) {
+                    withContext(Dispatchers.IO) { proc.waitFor() }
+                }
+                if (proc.isAlive) proc.destroyForcibly()
+            } catch (_: Exception) {
+            }
+        }
+        if (trackedPid != null) {
+            CoreProcessUtils.killPidIfMatching(trackedPid, listOf("libsingbox.so", "/bin/sing-box"))
+        }
+        CoreProcessUtils.deletePidFile(CoreProcessUtils.singboxPidFile(filesDir))
+        logJob?.cancel()
+        logJob = null
+    }
+
+    private suspend fun stopTunnel(updateState: Boolean, errorMsg: String? = null) = tunnelMutex.withLock {
+        stopTunnelLocked(updateState, errorMsg)
+    }
+
+    private suspend fun stopTunnelLocked(updateState: Boolean, errorMsg: String? = null) {
+        activeSessionId = sessionCounter.incrementAndGet()
+        failoverInProgress = false
+        failoverActive = false
+        activePort = 0
+        tproxyRunning.set(false)
+        healthJob?.cancel()
+        healthJob = null
         statsJob?.cancel()
         statsJob = null
 
         unregisterUnderlyingNetworkCallback()
 
-        try {
-            if (TProxyService.TProxyIsRunning()) {
-                TProxyService.TProxyStopService()
+        synchronized(tproxyLock) {
+            try {
+                if (TProxyService.TProxyIsRunning()) {
+                    TProxyService.TProxyStopService()
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
 
         try {

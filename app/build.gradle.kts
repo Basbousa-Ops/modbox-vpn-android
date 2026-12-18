@@ -11,26 +11,44 @@ android {
     namespace = "com.modbox.vpn"
     compileSdk = 35
 
-    defaultConfig {
-        applicationId = "com.modbox.vpn"
-        minSdk = 28
-        // Target API 28 (compileSdk 35) so Android permits executing dynamically updated
-        // sing-box & usque ARM64 binaries from private app storage without rebuilding the APK.
-        targetSdk = 28
-        versionCode = 6
-        versionName = "1.3.0"
-
-        ndk {
-            abiFilters += listOf("arm64-v8a")
-        }
-    }
-
     val keystorePropsFile = rootProject.file("keystore.properties")
     val keystoreProps = Properties().apply {
         if (keystorePropsFile.exists()) {
             keystorePropsFile.inputStream().use { load(it) }
         }
     }
+    fun resolveConfigValue(propName: String, keystoreKey: String, envName: String): String {
+        val raw = (project.findProperty(propName) as? String)
+            ?: keystoreProps.getProperty(keystoreKey)
+            ?: keystoreProps.getProperty(propName)
+            ?: System.getenv(envName)
+            ?: ""
+        return raw.trim()
+    }
+    fun quoteBuildConfigString(value: String): String {
+        val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+        return "\"$escaped\""
+    }
+    val logIngestUrl = resolveConfigValue("MODBOX_LOG_INGEST_URL", "logIngestUrl", "MODBOX_LOG_INGEST_URL")
+    val logIngestKey = resolveConfigValue("MODBOX_LOG_INGEST_KEY", "logIngestKey", "MODBOX_LOG_INGEST_KEY")
+
+    defaultConfig {
+        applicationId = "com.modbox.vpn"
+        minSdk = 28
+        // Target API 28 (compileSdk 35) so Android permits executing dynamically updated
+        // sing-box & usque ARM64 binaries from private app storage without rebuilding the APK.
+        targetSdk = 28
+        versionCode = 9
+        versionName = "1.3.3"
+
+        buildConfigField("String", "LOG_INGEST_URL", quoteBuildConfigString(logIngestUrl))
+        buildConfigField("String", "LOG_INGEST_KEY", quoteBuildConfigString(logIngestKey))
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+    }
+
     val rawKsPath = keystoreProps.getProperty("storeFile") ?: System.getenv("MODBOX_KEYSTORE_PATH")
     val rawKsPassword = keystoreProps.getProperty("storePassword") ?: System.getenv("MODBOX_KEYSTORE_PASSWORD")
     val rawKeyAliasName = keystoreProps.getProperty("keyAlias") ?: System.getenv("MODBOX_KEY_ALIAS")
