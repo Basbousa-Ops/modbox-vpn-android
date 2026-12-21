@@ -2,7 +2,6 @@ package com.modbox.vpn.core
 
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
-import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.modbox.vpn.model.EngineSettings
@@ -10,7 +9,6 @@ import com.modbox.vpn.model.ProfilesStore
 import com.modbox.vpn.model.ServerProfile
 import com.modbox.vpn.model.SplitTunnelConfig
 import com.modbox.vpn.model.SubscriptionItem
-import com.modbox.vpn.model.WifiBypassConfig
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -20,7 +18,6 @@ data class RestoredBackup(
     val profilesStore: ProfilesStore,
     val splitTunnel: SplitTunnelConfig,
     val engineSettings: EngineSettings,
-    val wifiBypass: WifiBypassConfig,
     val sourcePlatform: String,
     val sourceAppVersion: String
 )
@@ -35,7 +32,6 @@ object BackupManager {
         profilesStore: ProfilesStore,
         splitTunnel: SplitTunnelConfig,
         engineSettings: EngineSettings,
-        wifiBypass: WifiBypassConfig,
         appVersion: String
     ): String {
         val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
@@ -50,11 +46,6 @@ object BackupManager {
             }
             add("split_tunnel", gson.toJsonTree(splitTunnel))
             add("settings", gson.toJsonTree(engineSettings))
-            add("wifi_rules", JsonObject().apply {
-                addProperty("enabled", wifiBypass.enabled)
-                add("bypass_ssids", gson.toJsonTree(wifiBypass.bypassSsids))
-                addProperty("auto_reconnect", wifiBypass.autoReconnect)
-            })
         }
 
         val envelope = JsonObject().apply {
@@ -111,28 +102,6 @@ object BackupManager {
             runCatching { gson.fromJson(el, EngineSettings::class.java) }.getOrNull()
         } ?: EngineSettings()
 
-        val wifiObj = data.get("wifi_rules")?.takeIf { it.isJsonObject }?.asJsonObject
-        val wifiBypass = if (wifiObj != null) {
-            val enabled = wifiObj.get("enabled")?.takeIf { it.isJsonPrimitive }?.let {
-                runCatching { it.asBoolean }.getOrDefault(false)
-            } ?: false
-            val autoReconnect = wifiObj.get("auto_reconnect")?.takeIf { it.isJsonPrimitive }?.let {
-                runCatching { it.asBoolean }.getOrDefault(true)
-            } ?: true
-            val ssids = mutableListOf<String>()
-            val arr: JsonArray? = wifiObj.get("bypass_ssids")?.takeIf { it.isJsonArray }?.asJsonArray
-                ?: wifiObj.get("bypassSsids")?.takeIf { it.isJsonArray }?.asJsonArray
-            arr?.forEach { item ->
-                if (item.isJsonPrimitive) {
-                    val s = runCatching { item.asString.trim() }.getOrDefault("")
-                    if (s.isNotEmpty() && s !in ssids) ssids.add(s)
-                }
-            }
-            WifiBypassConfig(enabled = enabled, bypassSsids = ssids, autoReconnect = autoReconnect)
-        } else {
-            WifiBypassConfig()
-        }
-
         RestoredBackup(
             profilesStore = ProfilesStore(
                 selectedId = selectedId,
@@ -141,7 +110,6 @@ object BackupManager {
             ),
             splitTunnel = splitTunnel,
             engineSettings = engineSettings,
-            wifiBypass = wifiBypass,
             sourcePlatform = platform,
             sourceAppVersion = appVersion
         )

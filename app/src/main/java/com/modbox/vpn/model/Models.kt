@@ -198,12 +198,6 @@ data class InstalledAppInfo(
     val isSystem: Boolean
 )
 
-data class WifiBypassConfig(
-    val enabled: Boolean = false,
-    val bypassSsids: List<String> = emptyList(),
-    val autoReconnect: Boolean = true
-)
-
 data class ServicePreset(
     val id: String,
     val name: String,

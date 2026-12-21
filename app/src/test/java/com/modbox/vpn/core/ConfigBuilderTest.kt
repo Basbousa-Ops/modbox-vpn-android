@@ -167,4 +167,9 @@ class ConfigBuilderTest {
             (ipLong and mask) == (netLong and mask)
         })
     }
+
+    @Test
+    fun engineSettingsAllowInsecureTlsDefaultsToTrue() {
+        assertTrue(EngineSettings().allowInsecureTls)
+    }
 }

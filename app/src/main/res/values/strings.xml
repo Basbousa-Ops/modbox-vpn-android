@@ -395,7 +395,7 @@
     <string name="settings_block_ipv6">Block IPv6 (Prevents dual-stack leaks &amp; stalls)</string>
     <string name="settings_clean_leak_guard">Clean Leak Guard (IPv6 + WebRTC STUN + DoT protection)</string>
     <string name="settings_bypass_lan">Bypass LAN &amp; Multicast (Local Devices)</string>
-    <string name="settings_allow_insecure">Allow Insecure TLS (Global fallback)</string>
+    <string name="settings_allow_insecure">Allow Insecure TLS (On by default)</string>
     <string name="settings_utls_label">Global uTLS Fingerprint Override</string>
     <string name="settings_utls_default">Profile Default</string>
     <string name="settings_utls_edge">edge (Recommended)</string>
@@ -425,7 +425,7 @@
     <string name="toast_speed_cap_saved_fmt">Global speed cap saved (%1$s/%2$s %3$s)</string>
     <string name="settings_about_version_fmt">ModBox VPN v%1$s</string>
 
-    <!-- v1.3.8: IP Quality, Presets, Wi-Fi Auto-Bypass, Sniffer, Backup/Restore -->
+    <!-- v1.3.8: IP Quality, Presets, Sniffer, Backup/Restore -->
     <string name="ipq_title">IP Quality &amp; Risk Check</string>
     <string name="ipq_subtitle">Inspect exit IP reputation, ASN, and service reachability</string>
     <string name="ipq_btn_check">Check Now</string>
@@ -443,9 +443,6 @@
     <string name="home_quick_actions">Quick Controls</string>
     <string name="quick_presets_title">Service Presets</string>
     <string name="quick_presets_sub_fmt">%1$d active</string>
-    <string name="quick_wifi_title">Wi-Fi Bypass</string>
-    <string name="quick_wifi_on_fmt">%1$d SSID(s)</string>
-    <string name="quick_wifi_off">Off</string>
     <string name="quick_sniffer_title">Protocol Sniffer</string>
     <string name="quick_sniffer_on">Active</string>
     <string name="quick_sniffer_off">Off</string>
@@ -462,19 +459,9 @@
 
     <string name="settings_sniffer_enable">Protocol Sniffer (TLS/HTTP domain detection)</string>
     <string name="settings_sniffer_override">Override Destination with Sniffed Domain</string>
-    <string name="settings_section_wifi">On-Demand Wi-Fi Auto-Bypass</string>
-    <string name="settings_wifi_enable">Auto-Bypass on Trusted Wi-Fi SSIDs</string>
-    <string name="settings_wifi_auto_reconnect">Auto-Reconnect when leaving trusted Wi-Fi</string>
-    <string name="settings_wifi_perm_hint">Location permission is required on Android to read the current Wi-Fi SSID.</string>
-    <string name="settings_wifi_grant_perm">Grant Location Permission</string>
-    <string name="settings_wifi_current_fmt">Current Wi-Fi: %1$s</string>
-    <string name="settings_wifi_add_current">Add Current Wi-Fi</string>
-    <string name="settings_wifi_ssid_label">Trusted Wi-Fi SSID</string>
-    <string name="settings_wifi_add_btn">Add</string>
-    <string name="settings_wifi_empty">No trusted Wi-Fi networks added yet.</string>
 
     <string name="settings_section_backup">Full Backup &amp; Restore</string>
-    <string name="settings_backup_desc">Export or restore all profiles, subscriptions, split-tunnel rules, Wi-Fi rules, and settings as a single JSON file.</string>
+    <string name="settings_backup_desc">Export or restore all profiles, subscriptions, split-tunnel rules, and settings as a single JSON file.</string>
     <string name="settings_backup_export">Export Backup (.json)</string>
     <string name="settings_backup_import">Import Backup (.json)</string>
     <string name="toast_backup_exported">Backup exported successfully</string>

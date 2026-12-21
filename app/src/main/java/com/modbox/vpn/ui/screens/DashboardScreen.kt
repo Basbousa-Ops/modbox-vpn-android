@@ -748,7 +748,10 @@ private fun HeroConnectCard(
                 }
 
                 ipReport?.takeIf { it.ok }?.let { r ->
-                    IpQualityReportBody(r)
+                    IpQualityReportBody(
+                        report = r,
+                        onDismiss = { AppRepository.setLastIpQuality(null) }
+                    )
                 }
             }
         }
@@ -1016,7 +1019,10 @@ private fun TrafficSparkline(history: List<TrafficSample>, modifier: Modifier = 
 }
 
 @Composable
-private fun IpQualityReportBody(report: IpQualityReport) {
+private fun IpQualityReportBody(
+    report: IpQualityReport,
+    onDismiss: () -> Unit
+) {
     val riskColor = when (report.risk_level) {
         "low" -> ModBoxColors.Green
         "medium" -> ModBoxColors.Amber
@@ -1059,18 +1065,34 @@ private fun IpQualityReportBody(report: IpQualityReport) {
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = riskColor.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, riskColor.copy(alpha = 0.45f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "$riskLabel • ${stringResource(R.string.ipq_score_fmt, report.risk_score)}",
-                        color = riskColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = riskColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, riskColor.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "$riskLabel • ${stringResource(R.string.ipq_score_fmt, report.risk_score)}",
+                            color = riskColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = ModBoxColors.TextMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
 

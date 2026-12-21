@@ -28,8 +28,6 @@ import com.modbox.vpn.core.MasqueRelayManager
 import com.modbox.vpn.core.RealityFailoverHelper
 import com.modbox.vpn.core.RouteUtils
 import com.modbox.vpn.core.SshPayloadRelay
-import com.modbox.vpn.core.WifiBypassAction
-import com.modbox.vpn.core.WifiSsidMonitor
 import com.modbox.vpn.data.AppRepository
 import com.modbox.vpn.model.ConnectionPhase
 import com.modbox.vpn.model.ServerProfile
@@ -141,9 +139,6 @@ class ModBoxVpnService : VpnService() {
     private var consecutiveCoreRestarts: Int = 0
     @Volatile
     private var lastCoreRestartAtMs: Long = 0L
-    private var wifiSsidMonitor: WifiSsidMonitor? = null
-    @Volatile
-    private var bypassedByWifi: Boolean = false
 
     private fun acquireTunnelWakeLock() {
         synchronized(wakeLockGuard) {
@@ -209,41 +204,11 @@ class ModBoxVpnService : VpnService() {
         super.onCreate()
         AppRepository.init(applicationContext)
         createNotificationChannel()
-        wifiSsidMonitor = WifiSsidMonitor(applicationContext) { ssid ->
-            handleWifiSsidChange(ssid)
-        }.also { it.start() }
-    }
-
-    private fun handleWifiSsidChange(ssid: String?) {
-        val cfg = AppRepository.wifiBypass.value
-        val phase = AppRepository.vpnState.value.phase
-        val isVpnActive = phase == ConnectionPhase.CONNECTED || phase == ConnectionPhase.CONNECTING
-        when (WifiSsidMonitor.evaluateAction(ssid, cfg, isVpnActive, bypassedByWifi)) {
-            WifiBypassAction.BYPASS_DISCONNECT -> {
-                bypassedByWifi = true
-                AppRepository.addLog("WIFI", "Trusted Wi-Fi '$ssid' detected — auto-bypassing VPN.")
-                connectJob?.cancel()
-                serviceScope.launch {
-                    stopTunnel(updateState = true)
-                }
-            }
-            WifiBypassAction.AUTO_RECONNECT -> {
-                bypassedByWifi = false
-                AppRepository.addLog("WIFI", "Left trusted Wi-Fi — auto-reconnecting VPN.")
-                connectJob?.cancel()
-                connectJob = serviceScope.launch {
-                    stopTunnel(updateState = false)
-                    startTunnel()
-                }
-            }
-            WifiBypassAction.NONE -> Unit
-        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DISCONNECT -> {
-                bypassedByWifi = false
                 connectJob?.cancel()
                 serviceScope.launch {
                     stopTunnel(updateState = true)
@@ -282,8 +247,6 @@ class ModBoxVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        wifiSsidMonitor?.stop()
-        wifiSsidMonitor = null
         teardownFastOnMainThread()
         serviceScope.cancel()
         super.onDestroy()

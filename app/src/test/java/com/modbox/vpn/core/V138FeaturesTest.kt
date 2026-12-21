@@ -1,12 +1,12 @@
 package com.modbox.vpn.core
 
+import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.modbox.vpn.model.EngineSettings
 import com.modbox.vpn.model.ProfilesStore
 import com.modbox.vpn.model.ServerProfile
 import com.modbox.vpn.model.SplitTunnelConfig
 import com.modbox.vpn.model.SubscriptionItem
-import com.modbox.vpn.model.WifiBypassConfig
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -115,27 +115,6 @@ class V138FeaturesTest {
     }
 
     @Test
-    fun wifiSsidMonitor_evaluatesBypassAndAutoReconnect() {
-        assertEquals("HomeWiFi", WifiSsidMonitor.normalizeSsid("\"HomeWiFi\""))
-        assertNull(WifiSsidMonitor.normalizeSsid("<unknown ssid>"))
-
-        val cfg = WifiBypassConfig(enabled = true, bypassSsids = listOf("HomeWiFi"), autoReconnect = true)
-        assertTrue(WifiSsidMonitor.isSsidBypassed("homewifi", cfg))
-        assertEquals(
-            WifiBypassAction.BYPASS_DISCONNECT,
-            WifiSsidMonitor.evaluateAction("HomeWiFi", cfg, isVpnActive = true, wasBypassedByWifi = false)
-        )
-        assertEquals(
-            WifiBypassAction.AUTO_RECONNECT,
-            WifiSsidMonitor.evaluateAction("CafeWiFi", cfg, isVpnActive = false, wasBypassedByWifi = true)
-        )
-        assertEquals(
-            WifiBypassAction.NONE,
-            WifiSsidMonitor.evaluateAction("CafeWiFi", cfg.copy(autoReconnect = false), isVpnActive = false, wasBypassedByWifi = true)
-        )
-    }
-
-    @Test
     fun presetsRepository_togglesRulesCleanly() {
         val defaults = PresetsRepository.bundledDefaults()
         assertTrue(defaults.presets.isEmpty())
@@ -174,19 +153,47 @@ class V138FeaturesTest {
             profiles = listOf(sampleProfile()),
             subscriptions = listOf(SubscriptionItem(id = "s1", name = "Main", url = "https://example.com/sub"))
         )
-        val wifi = WifiBypassConfig(enabled = true, bypassSsids = listOf("HomeWiFi"), autoReconnect = true)
         val eng = EngineSettings(protocolSniffer = false, sniffOverrideDestination = true)
 
-        val exported = BackupManager.exportJson(store, SplitTunnelConfig(), eng, wifi, "1.3.8")
+        val exported = BackupManager.exportJson(store, SplitTunnelConfig(), eng, "1.3.10")
+        assertFalse(exported.contains("wifi_rules"))
         val restored = BackupManager.parseAndValidate(exported).getOrThrow()
         assertEquals("android", restored.sourcePlatform)
-        assertEquals("1.3.8", restored.sourceAppVersion)
+        assertEquals("1.3.10", restored.sourceAppVersion)
         assertEquals(1, restored.profilesStore.profiles.size)
         assertEquals("p1", restored.profilesStore.selectedId)
-        assertTrue(restored.wifiBypass.enabled)
-        assertEquals(listOf("HomeWiFi"), restored.wifiBypass.bypassSsids)
         assertFalse(restored.engineSettings.protocolSniffer)
         assertTrue(restored.engineSettings.sniffOverrideDestination)
+
+        // Legacy backups & EngineSettings JSON containing removed wifi_rules / wifi_bypass keys must be ignored cleanly
+        val legacyBackupJson = """
+            {
+              "format": "modbox-vpn-backup",
+              "schema_version": 1,
+              "platform": "android",
+              "app_version": "1.3.9",
+              "data": {
+                "profiles": [],
+                "subscriptions": [],
+                "wifi_rules": {"enabled": true, "bypassSsids": ["HomeWiFi"], "autoReconnect": true},
+                "settings": {
+                  "tunMtu": 1380,
+                  "wifi_bypass": {"enabled": true, "bypassSsids": ["Office"]},
+                  "allowInsecureTls": true
+                }
+              }
+            }
+        """.trimIndent()
+        val legacyRestored = BackupManager.parseAndValidate(legacyBackupJson).getOrThrow()
+        assertEquals("1.3.9", legacyRestored.sourceAppVersion)
+        assertEquals(1380, legacyRestored.engineSettings.tunMtu)
+        assertTrue(legacyRestored.engineSettings.allowInsecureTls)
+
+        val legacyEngine = Gson().fromJson(
+            """{"tunMtu": 1360, "wifi_bypass": {"enabled": true, "bypassSsids": ["Home"]}}""",
+            EngineSettings::class.java
+        )
+        assertEquals(1360, legacyEngine.tunMtu)
 
         val invalid = BackupManager.parseAndValidate("""{"format":"wrong","schema_version":1,"data":{}}""")
         assertTrue(invalid.isFailure)
