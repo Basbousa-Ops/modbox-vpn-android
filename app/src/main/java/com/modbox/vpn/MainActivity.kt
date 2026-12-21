@@ -114,6 +114,8 @@ class MainActivity : AppCompatActivity() {
                     applyApplicationLocale(persistedLang)
                 }
 
+                launch { AppRepository.refreshPresets() }
+
                 val s = AppRepository.updaterSettings.value
                 val intervalMs = s.checkIntervalHours.coerceAtLeast(1) * 3_600_000L
                 val appUpgraded = s.lastCheckedAppVersionCode != BuildConfig.VERSION_CODE
@@ -264,6 +266,8 @@ class MainActivity : AppCompatActivity() {
                                 NavDest.DASHBOARD -> DashboardScreen(
                                     onToggleVpn = { toggleVpn() },
                                     onOpenServers = { currentTab = NavDest.SERVERS },
+                                    onOpenSplit = { currentTab = NavDest.SPLIT },
+                                    onOpenSettings = { currentTab = NavDest.SETTINGS },
                                     dismissedUpdateVersion = dismissedUpdateVersion,
                                     onDismissUpdateBanner = { dismissedUpdateVersion = it },
                                     onToast = ::toast

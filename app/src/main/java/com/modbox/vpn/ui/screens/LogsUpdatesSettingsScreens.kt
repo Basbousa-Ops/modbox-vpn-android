@@ -1,10 +1,13 @@
 package com.modbox.vpn.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -35,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.modbox.vpn.BuildConfig
 import com.modbox.vpn.R
 import com.modbox.vpn.core.UpdaterManager
+import com.modbox.vpn.core.WifiSsidMonitor
 import com.modbox.vpn.data.AppRepository
 import com.modbox.vpn.model.ConnectionPhase
 import com.modbox.vpn.model.LogEntry
@@ -602,6 +606,7 @@ fun SettingsScreen(
     val accent = MaterialTheme.colorScheme.primary
 
     val engine by AppRepository.engineSettings.collectAsStateWithLifecycle()
+    val wifiBypass by AppRepository.wifiBypass.collectAsStateWithLifecycle()
     val isConnected by remember {
         AppRepository.vpnState
             .map { it.phase == ConnectionPhase.CONNECTED || it.phase == ConnectionPhase.CONNECTING }
@@ -618,6 +623,52 @@ fun SettingsScreen(
     var capDownText by remember(engine.globalDownRate) { mutableStateOf(engine.globalDownRate.toString()) }
     var capUpText by remember(engine.globalUpRate) { mutableStateOf(engine.globalUpRate.toString()) }
     var capUnit by remember(engine.globalSpeedUnit) { mutableStateOf(engine.globalSpeedUnit) }
+    var wifiSsidInput by remember { mutableStateOf("") }
+    var hasLocationPerm by remember { mutableStateOf(WifiSsidMonitor.hasLocationPermission(context)) }
+    var currentSsid by remember { mutableStateOf(if (hasLocationPerm) WifiSsidMonitor.getCurrentSsid(context) else null) }
+
+    val locationPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasLocationPerm = granted || WifiSsidMonitor.hasLocationPermission(context)
+        currentSsid = if (hasLocationPerm) WifiSsidMonitor.getCurrentSsid(context) else null
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val json = AppRepository.exportBackupJson(BuildConfig.VERSION_NAME)
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+            } ?: throw IllegalStateException("Cannot open output stream")
+            onToast(res.getString(R.string.toast_backup_exported))
+        }.onFailure { err ->
+            onToast(res.getString(R.string.toast_backup_failed_fmt, err.message ?: "Write failed"))
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: throw IllegalStateException("Cannot open input stream")
+            val result = AppRepository.importBackupJson(text)
+            result.fold(
+                onSuccess = { restored ->
+                    onToast(res.getString(R.string.toast_backup_imported_fmt, restored.profilesStore.profiles.size))
+                },
+                onFailure = { err ->
+                    onToast(res.getString(R.string.toast_backup_failed_fmt, err.message ?: "Invalid backup"))
+                }
+            )
+        }.onFailure { err ->
+            onToast(res.getString(R.string.toast_backup_failed_fmt, err.message ?: "Read failed"))
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -744,6 +795,14 @@ fun SettingsScreen(
             }
             ToggleRow(stringResource(R.string.settings_allow_insecure), engine.allowInsecureTls) { v ->
                 AppRepository.updateEngineSettings { it.copy(allowInsecureTls = v) }
+            }
+            ToggleRow(stringResource(R.string.settings_sniffer_enable), engine.protocolSniffer) { v ->
+                AppRepository.updateEngineSettings { it.copy(protocolSniffer = v) }
+            }
+            if (engine.protocolSniffer) {
+                ToggleRow(stringResource(R.string.settings_sniffer_override), engine.sniffOverrideDestination) { v ->
+                    AppRepository.updateEngineSettings { it.copy(sniffOverrideDestination = v) }
+                }
             }
 
             Text(stringResource(R.string.settings_utls_label), fontSize = 12.5.sp, color = ModBoxColors.TextMuted)
@@ -927,6 +986,126 @@ fun SettingsScreen(
                 }
             }) {
                 Text(stringResource(R.string.settings_speed_save))
+            }
+        }
+
+        // 5. On-Demand Wi-Fi Auto-Bypass
+        SectionCard {
+            Text(stringResource(R.string.settings_section_wifi), fontWeight = FontWeight.SemiBold)
+            ToggleRow(stringResource(R.string.settings_wifi_enable), wifiBypass.enabled) { v ->
+                AppRepository.updateWifiBypass { it.copy(enabled = v) }
+            }
+            ToggleRow(stringResource(R.string.settings_wifi_auto_reconnect), wifiBypass.autoReconnect) { v ->
+                AppRepository.updateWifiBypass { it.copy(autoReconnect = v) }
+            }
+            if (!hasLocationPerm) {
+                Text(
+                    text = stringResource(R.string.settings_wifi_perm_hint),
+                    fontSize = 11.5.sp,
+                    color = ModBoxColors.Amber
+                )
+                OutlinedButton(
+                    onClick = { locationPermLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.settings_wifi_grant_perm))
+                }
+            } else if (!currentSsid.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_wifi_current_fmt, currentSsid!!),
+                        fontSize = 12.sp,
+                        color = ModBoxColors.TextMuted,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = {
+                        val ssid = currentSsid ?: return@TextButton
+                        AppRepository.updateWifiBypass { cur -> cur.copy(bypassSsids = (cur.bypassSsids + ssid).distinct()) }
+                    }) {
+                        Text(stringResource(R.string.settings_wifi_add_current))
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = wifiSsidInput,
+                    onValueChange = { wifiSsidInput = it },
+                    label = { Text(stringResource(R.string.settings_wifi_ssid_label)) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(onClick = {
+                    val clean = wifiSsidInput.trim()
+                    if (clean.isNotEmpty()) {
+                        AppRepository.updateWifiBypass { cur -> cur.copy(bypassSsids = (cur.bypassSsids + clean).distinct()) }
+                        wifiSsidInput = ""
+                    }
+                }) {
+                    Text(stringResource(R.string.settings_wifi_add_btn))
+                }
+            }
+            if (wifiBypass.bypassSsids.isEmpty()) {
+                Text(stringResource(R.string.settings_wifi_empty), fontSize = 12.sp, color = ModBoxColors.TextMuted)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    wifiBypass.bypassSsids.forEach { ssid ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ModBoxColors.BgElevated,
+                            border = BorderStroke(1.dp, ModBoxColors.Border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(ssid, color = ModBoxColors.TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                IconButton(onClick = {
+                                    AppRepository.updateWifiBypass { cur -> cur.copy(bypassSsids = cur.bypassSsids - ssid) }
+                                }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = ModBoxColors.Red, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Full Backup & Restore
+        SectionCard {
+            Text(stringResource(R.string.settings_section_backup), fontWeight = FontWeight.SemiBold)
+            Text(
+                text = stringResource(R.string.settings_backup_desc),
+                fontSize = 12.sp,
+                color = ModBoxColors.TextMuted
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = { exportBackupLauncher.launch("modbox-vpn-backup-${BuildConfig.VERSION_NAME}.json") },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = ModBoxColors.Bg),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(stringResource(R.string.settings_backup_export), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(stringResource(R.string.settings_backup_import), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
 

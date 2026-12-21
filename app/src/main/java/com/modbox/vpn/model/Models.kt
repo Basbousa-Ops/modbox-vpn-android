@@ -74,7 +74,9 @@ data class EngineSettings(
     val warpCleanTargetProfileId: String = "",
     val cleanLeakGuard: Boolean = true,
     val warpPreferIpv6: Boolean = true,
-    val gamingUdpFastpath: String = "off" // off, 1hop, direct
+    val gamingUdpFastpath: String = "off", // off, 1hop, direct
+    val protocolSniffer: Boolean = true,
+    val sniffOverrideDestination: Boolean = false
 )
 
 data class FeatureModules(
@@ -194,4 +196,52 @@ data class InstalledAppInfo(
     val packageName: String,
     val label: String,
     val isSystem: Boolean
+)
+
+data class WifiBypassConfig(
+    val enabled: Boolean = false,
+    val bypassSsids: List<String> = emptyList(),
+    val autoReconnect: Boolean = true
+)
+
+data class ServicePreset(
+    val id: String,
+    val name: String,
+    val name_ar: String = "",
+    val icon: String = "🌐",
+    val category: String = "general",
+    val default_action: String = "proxy",
+    val windows_processes: List<String> = emptyList(),
+    val android_packages: List<String> = emptyList(),
+    val domains: List<String> = emptyList(),
+    val ip_cidrs: List<String> = emptyList()
+)
+
+data class PresetsPayload(
+    val schema_version: Int = 1,
+    val version: Int = 1,
+    val updated_at: String = "",
+    val presets: List<ServicePreset> = emptyList()
+)
+
+data class IpQualityChecks(
+    val google_captcha: String = "error",
+    val chatgpt: String = "error",
+    val netflix: String = "error",
+    val youtube: String = "error"
+)
+
+data class IpQualityReport(
+    val ok: Boolean = false,
+    val ip: String = "",
+    val country: String = "",
+    val country_code: String = "",
+    val asn: String = "",
+    val org: String = "",
+    val ip_type: String = "unknown",
+    val risk_score: Int = 0,
+    val risk_level: String = "low",
+    val source: String = "fallback",
+    val checks: IpQualityChecks = IpQualityChecks(),
+    val error: String? = null
 )

@@ -37,8 +37,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.modbox.vpn.BuildConfig
 import com.modbox.vpn.R
+import com.modbox.vpn.core.IpQualityChecker
+import com.modbox.vpn.core.PresetsRepository
 import com.modbox.vpn.core.UpdaterManager
 import com.modbox.vpn.core.UriParser
+import com.modbox.vpn.model.IpQualityReport
 import com.modbox.vpn.data.AppRepository
 import com.modbox.vpn.model.ConnectionPhase
 import com.modbox.vpn.model.SubscriptionItem
@@ -64,6 +67,8 @@ private data class SpeedSnapshot(
 fun DashboardScreen(
     onToggleVpn: () -> Unit,
     onOpenServers: () -> Unit,
+    onOpenSplit: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     dismissedUpdateVersion: String? = null,
     onDismissUpdateBanner: (String) -> Unit = {},
     onToast: (String) -> Unit = {}
@@ -129,6 +134,14 @@ fun DashboardScreen(
         )
 
         ThroughputStrip()
+
+        IpQualityCard(onToast = onToast)
+
+        QuickControlsGrid(
+            onOpenSplit = onOpenSplit,
+            onOpenSettings = onOpenSettings,
+            onToast = onToast
+        )
 
         TrafficSparklineCard()
 
@@ -937,5 +950,253 @@ private fun TrafficSparkline(history: List<TrafficSample>, modifier: Modifier = 
         }
         drawSeries({ it.downBps }, ModBoxColors.Green)
         drawSeries({ it.upBps }, ModBoxColors.Blue)
+    }
+}
+
+@Composable
+private fun IpQualityCard(onToast: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val report by AppRepository.lastIpQuality.collectAsStateWithLifecycle()
+    val engine by AppRepository.engineSettings.collectAsStateWithLifecycle()
+    val isConnected by remember {
+        AppRepository.vpnState.map { it.phase == ConnectionPhase.CONNECTED }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = AppRepository.vpnState.value.phase == ConnectionPhase.CONNECTED)
+    var checking by remember { mutableStateOf(false) }
+    val failedMsg = stringResource(R.string.ipq_failed)
+
+    SectionCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = accent.copy(alpha = 0.14f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.padding(8.dp).size(19.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = stringResource(R.string.ipq_title),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = ModBoxColors.TextPrimary
+                    )
+                    Text(
+                        text = stringResource(R.string.ipq_subtitle),
+                        fontSize = 11.5.sp,
+                        color = ModBoxColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Button(
+                enabled = !checking,
+                onClick = {
+                    checking = true
+                    scope.launch {
+                        val res = IpQualityChecker.check(useLocalProxy = isConnected, mixedPort = engine.mixedPort)
+                        AppRepository.setLastIpQuality(res)
+                        checking = false
+                        if (!res.ok) onToast(res.error ?: failedMsg)
+                    }
+                },
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = ModBoxColors.Bg)
+            ) {
+                if (checking) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = ModBoxColors.Bg)
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.ipq_checking), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                } else {
+                    Text(stringResource(R.string.ipq_btn_check), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        report?.takeIf { it.ok }?.let { r ->
+            IpQualityReportBody(r)
+        }
+    }
+}
+
+@Composable
+private fun IpQualityReportBody(report: IpQualityReport) {
+    val riskColor = when (report.risk_level) {
+        "low" -> ModBoxColors.Green
+        "medium" -> ModBoxColors.Amber
+        else -> ModBoxColors.Red
+    }
+    val riskLabel = when (report.risk_level) {
+        "low" -> stringResource(R.string.ipq_risk_low)
+        "medium" -> stringResource(R.string.ipq_risk_medium)
+        else -> stringResource(R.string.ipq_risk_high)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = ModBoxColors.BgElevated,
+        border = BorderStroke(1.dp, ModBoxColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    LtrText(
+                        text = report.ip,
+                        color = ModBoxColors.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp
+                    )
+                    LtrText(
+                        text = listOfNotNull(
+                            report.country.takeIf { it.isNotBlank() },
+                            report.asn.takeIf { it.isNotBlank() },
+                            report.ip_type.uppercase(Locale.US)
+                        ).joinToString(" • "),
+                        color = ModBoxColors.TextMuted,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = riskColor.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, riskColor.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = "$riskLabel • ${stringResource(R.string.ipq_score_fmt, report.risk_score)}",
+                        color = riskColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ServiceProbeBadge(stringResource(R.string.ipq_google), report.checks.google_captcha, Modifier.weight(1f))
+                ServiceProbeBadge(stringResource(R.string.ipq_chatgpt), report.checks.chatgpt, Modifier.weight(1f))
+                ServiceProbeBadge(stringResource(R.string.ipq_netflix), report.checks.netflix, Modifier.weight(1f))
+                ServiceProbeBadge(stringResource(R.string.ipq_youtube), report.checks.youtube, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServiceProbeBadge(label: String, status: String, modifier: Modifier = Modifier) {
+    val col = when (status.lowercase()) {
+        "clean", "accessible", "full" -> ModBoxColors.Green
+        "originals", "captcha" -> ModBoxColors.Amber
+        "blocked" -> ModBoxColors.Red
+        else -> ModBoxColors.TextMuted
+    }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = col.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, col.copy(alpha = 0.35f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(text = label, color = ModBoxColors.TextPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            LtrText(text = status.uppercase(Locale.US), color = col, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun QuickControlsGrid(
+    onOpenSplit: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onToast: (String) -> Unit
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val engine by AppRepository.engineSettings.collectAsStateWithLifecycle()
+    val wifiBypass by AppRepository.wifiBypass.collectAsStateWithLifecycle()
+    val presetsPayload by AppRepository.presetsPayload.collectAsStateWithLifecycle()
+    val splitConfig by AppRepository.splitTunnel.collectAsStateWithLifecycle()
+
+    val activePresetsCount = remember(presetsPayload, splitConfig) {
+        presetsPayload.presets.count { PresetsRepository.isPresetActive(it, splitConfig) }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = stringResource(R.string.home_quick_actions),
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = ModBoxColors.TextMuted,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuickControlTile(
+                title = stringResource(R.string.quick_presets_title),
+                subtitle = stringResource(R.string.quick_presets_sub_fmt, activePresetsCount),
+                icon = Icons.Rounded.Widgets,
+                active = activePresetsCount > 0,
+                accentColor = accent,
+                onClick = onOpenSplit,
+                modifier = Modifier.weight(1f)
+            )
+            QuickControlTile(
+                title = stringResource(R.string.quick_wifi_title),
+                subtitle = if (wifiBypass.enabled) stringResource(R.string.quick_wifi_on_fmt, wifiBypass.bypassSsids.size) else stringResource(R.string.quick_wifi_off),
+                icon = Icons.Rounded.Wifi,
+                active = wifiBypass.enabled,
+                accentColor = ModBoxColors.Blue,
+                onClick = onOpenSettings,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuickControlTile(
+                title = stringResource(R.string.quick_sniffer_title),
+                subtitle = if (engine.protocolSniffer) stringResource(R.string.quick_sniffer_on) else stringResource(R.string.quick_sniffer_off),
+                icon = Icons.Rounded.Radar,
+                active = engine.protocolSniffer,
+                accentColor = ModBoxColors.Green,
+                onClick = {
+                    val next = !engine.protocolSniffer
+                    AppRepository.updateEngineSettings { it.copy(protocolSniffer = next) }
+                    onToast(if (next) "Protocol Sniffer: ON" else "Protocol Sniffer: OFF")
+                },
+                modifier = Modifier.weight(1f)
+            )
+            QuickControlTile(
+                title = stringResource(R.string.quick_backup_title),
+                subtitle = stringResource(R.string.quick_backup_sub),
+                icon = Icons.Rounded.Backup,
+                active = false,
+                accentColor = accent,
+                onClick = onOpenSettings,
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }

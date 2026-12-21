@@ -1518,7 +1518,14 @@ object ConfigBuilder {
                 addProperty("port", 53)
                 addProperty("action", "hijack-dns")
             })
-            add(JsonObject().apply { addProperty("action", "sniff") })
+            if (engine.protocolSniffer) {
+                add(JsonObject().apply {
+                    addProperty("action", "sniff")
+                    if (engine.sniffOverrideDestination) {
+                        addProperty("override_destination", true)
+                    }
+                })
+            }
             add(JsonObject().apply {
                 addProperty("protocol", "dns")
                 addProperty("action", "hijack-dns")

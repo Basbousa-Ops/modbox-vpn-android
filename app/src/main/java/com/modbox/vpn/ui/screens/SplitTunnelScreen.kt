@@ -28,7 +28,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.modbox.vpn.R
+import com.modbox.vpn.core.PresetsRepository
 import com.modbox.vpn.core.WarpGenerator
+import kotlinx.coroutines.launch
 import com.modbox.vpn.data.AppRepository
 import com.modbox.vpn.model.ConnectionPhase
 import com.modbox.vpn.model.InstalledAppInfo
@@ -72,7 +74,10 @@ fun SplitTunnelScreen(
     val res = context.resources
     val accent = MaterialTheme.colorScheme.primary
 
+    val scope = rememberCoroutineScope()
     val config by AppRepository.splitTunnel.collectAsStateWithLifecycle()
+    val presetsPayload by AppRepository.presetsPayload.collectAsStateWithLifecycle()
+    var refreshingPresets by remember { mutableStateOf(false) }
     val profilesStore by AppRepository.profilesStore.collectAsStateWithLifecycle()
     val profiles = profilesStore.profiles
     val isConnected by remember {
@@ -179,12 +184,17 @@ fun SplitTunnelScreen(
             Tab(
                 selected = subTab == 0,
                 onClick = { subTab = 0 },
-                text = { Text(stringResource(R.string.split_tab_websites_fmt, config.websites.size)) }
+                text = { Text(stringResource(R.string.split_tab_websites_fmt, config.websites.size), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             )
             Tab(
                 selected = subTab == 1,
                 onClick = { subTab = 1 },
-                text = { Text(stringResource(R.string.split_tab_apps_fmt, config.appPackages.size)) }
+                text = { Text(stringResource(R.string.split_tab_apps_fmt, config.appPackages.size), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            )
+            Tab(
+                selected = subTab == 2,
+                onClick = { subTab = 2 },
+                text = { Text(stringResource(R.string.split_tab_presets_fmt, presetsPayload.presets.size), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             )
         }
 
@@ -434,7 +444,7 @@ fun SplitTunnelScreen(
                     }
                 }
             }
-        } else {
+        } else if (subTab == 1) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = ModBoxColors.Card,
@@ -509,6 +519,109 @@ fun SplitTunnelScreen(
                                 }
                             }
                         )
+                    }
+                }
+            }
+        } else {
+            val isArabic = Locale.getDefault().language.startsWith("ar", ignoreCase = true)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = ModBoxColors.Card,
+                border = BorderStroke(1.dp, ModBoxColors.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(stringResource(R.string.presets_header_title), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = ModBoxColors.TextPrimary)
+                        Text(stringResource(R.string.presets_header_desc), fontSize = 11.5.sp, color = ModBoxColors.TextMuted)
+                    }
+                    OutlinedButton(
+                        enabled = !refreshingPresets,
+                        onClick = {
+                            refreshingPresets = true
+                            scope.launch {
+                                val r = AppRepository.refreshPresets()
+                                refreshingPresets = false
+                                r.fold(
+                                    onSuccess = { p -> onToast(res.getString(R.string.presets_refreshed_fmt, p.presets.size)) },
+                                    onFailure = { onToast(res.getString(R.string.presets_refresh_failed)) }
+                                )
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.presets_refresh))
+                    }
+                }
+            }
+
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                items(presetsPayload.presets, key = { it.id }) { preset ->
+                    val active = PresetsRepository.isPresetActive(preset, config)
+                    val displayName = if (isArabic && preset.name_ar.isNotBlank()) preset.name_ar else preset.name
+                    val ruleCount = preset.domains.size + preset.ip_cidrs.size
+                    val actionColor = when (preset.default_action.lowercase()) {
+                        "direct" -> ModBoxColors.Green
+                        "block" -> ModBoxColors.Red
+                        else -> ModBoxColors.Blue
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (active) accent.copy(alpha = 0.09f) else ModBoxColors.Card,
+                        border = BorderStroke(1.dp, if (active) accent.copy(alpha = 0.45f) else ModBoxColors.Border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { AppRepository.toggleServicePreset(preset, !active) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = ModBoxColors.BgElevated
+                                ) {
+                                    Text(
+                                        text = preset.icon.ifBlank { "🌐" },
+                                        fontSize = 20.sp,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = displayName,
+                                        color = ModBoxColors.TextPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = stringResource(R.string.presets_rules_count_fmt, ruleCount, preset.default_action.uppercase(Locale.US)),
+                                            color = actionColor,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                            Switch(
+                                checked = active,
+                                onCheckedChange = { AppRepository.toggleServicePreset(preset, it) }
+                            )
+                        }
                     }
                 }
             }

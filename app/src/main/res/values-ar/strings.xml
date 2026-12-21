@@ -424,4 +424,60 @@
     <string name="toast_speed_cap_saved_reconnect">تم الحفظ! اضغط تطبيق وإعادة الاتصال للتفعيل</string>
     <string name="toast_speed_cap_saved_fmt">تم حفظ حد السرعة العام (%1$s/%2$s %3$s)</string>
     <string name="settings_about_version_fmt">ModBox VPN الإصدار v%1$s</string>
+
+    <!-- v1.3.8: فحص جودة IP، الإعدادات المسبقة، تجاوز Wi-Fi، كاشف البروتوكول، النسخ الاحتياطي -->
+    <string name="ipq_title">فحص جودة ومخاطر IP</string>
+    <string name="ipq_subtitle">فحص سمعة عنوان IP والشبكة وإمكانية الوصول للخدمات</string>
+    <string name="ipq_btn_check">فحص الآن</string>
+    <string name="ipq_checking">جارٍ فحص IP…</string>
+    <string name="ipq_risk_low">مخاطرة منخفضة</string>
+    <string name="ipq_risk_medium">مخاطرة متوسطة</string>
+    <string name="ipq_risk_high">مخاطرة عالية</string>
+    <string name="ipq_score_fmt">النتيجة %1$d/100</string>
+    <string name="ipq_google">جوجل</string>
+    <string name="ipq_chatgpt">شات جي بي تي</string>
+    <string name="ipq_netflix">نتفليكس</string>
+    <string name="ipq_youtube">يوتيوب</string>
+    <string name="ipq_failed">تعذر فحص جودة IP</string>
+
+    <string name="home_quick_actions">تحكم سريع</string>
+    <string name="quick_presets_title">إعدادات الخدمات</string>
+    <string name="quick_presets_sub_fmt">%1$d مفعّل</string>
+    <string name="quick_wifi_title">تجاوز Wi-Fi</string>
+    <string name="quick_wifi_on_fmt">%1$d شبكة</string>
+    <string name="quick_wifi_off">متوقف</string>
+    <string name="quick_sniffer_title">كاشف البروتوكول</string>
+    <string name="quick_sniffer_on">نشط</string>
+    <string name="quick_sniffer_off">متوقف</string>
+    <string name="quick_backup_title">النسخ الاحتياطي</string>
+    <string name="quick_backup_sub">تصدير / استيراد JSON</string>
+
+    <string name="split_tab_presets_fmt">الخدمات (%1$d)</string>
+    <string name="presets_header_title">إعدادات الخدمات السحابية</string>
+    <string name="presets_header_desc">قواعد توجيه مرئية بنقرة واحدة متزامنة من سحابة ModBox (مع ذاكرة مؤقتة دون إنترنت).</string>
+    <string name="presets_refresh">تحديث</string>
+    <string name="presets_refreshed_fmt">تمت مزامنة %1$d خدمة</string>
+    <string name="presets_refresh_failed">غير متصل — استخدام القائمة المحفوظة</string>
+    <string name="presets_rules_count_fmt">%1$d قواعد • %2$s</string>
+
+    <string name="settings_sniffer_enable">كاشف البروتوكول (اكتشاف نطاقات TLS/HTTP)</string>
+    <string name="settings_sniffer_override">استبدال الوجهة بالنطاق المكتشف</string>
+    <string name="settings_section_wifi">التجاوز التلقائي لشبكات Wi-Fi</string>
+    <string name="settings_wifi_enable">تجاوز VPN تلقائياً على شبكات Wi-Fi الموثوقة</string>
+    <string name="settings_wifi_auto_reconnect">إعادة الاتصال تلقائياً عند مغادرة الشبكة الموثوقة</string>
+    <string name="settings_wifi_perm_hint">يتطلب أندرويد إذن الموقع لقراءة اسم شبكة Wi-Fi الحالية.</string>
+    <string name="settings_wifi_grant_perm">منح إذن الموقع</string>
+    <string name="settings_wifi_current_fmt">شبكة Wi-Fi الحالية: %1$s</string>
+    <string name="settings_wifi_add_current">إضافة الشبكة الحالية</string>
+    <string name="settings_wifi_ssid_label">اسم شبكة Wi-Fi الموثوقة (SSID)</string>
+    <string name="settings_wifi_add_btn">إضافة</string>
+    <string name="settings_wifi_empty">لم تتم إضافة شبكات Wi-Fi موثوقة بعد.</string>
+
+    <string name="settings_section_backup">النسخ الاحتياطي والاستعادة الكاملة</string>
+    <string name="settings_backup_desc">تصدير أو استعادة جميع الخوادم والاشتراكات وقواعد التوجيه وشبكات Wi-Fi والإعدادات في ملف JSON واحد.</string>
+    <string name="settings_backup_export">تصدير نسخة احتياطية (.json)</string>
+    <string name="settings_backup_import">استيراد نسخة احتياطية (.json)</string>
+    <string name="toast_backup_exported">تم تصدير النسخة الاحتياطية بنجاح</string>
+    <string name="toast_backup_imported_fmt">تمت استعادة %1$d خادم والإعدادات</string>
+    <string name="toast_backup_failed_fmt">خطأ في النسخ الاحتياطي: %1$s</string>
 </resources>

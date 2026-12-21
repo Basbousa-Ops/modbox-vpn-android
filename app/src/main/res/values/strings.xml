@@ -424,4 +424,60 @@
     <string name="toast_speed_cap_saved_reconnect">Saved! Tap Apply &amp; Reconnect to activate</string>
     <string name="toast_speed_cap_saved_fmt">Global speed cap saved (%1$s/%2$s %3$s)</string>
     <string name="settings_about_version_fmt">ModBox VPN v%1$s</string>
+
+    <!-- v1.3.8: IP Quality, Presets, Wi-Fi Auto-Bypass, Sniffer, Backup/Restore -->
+    <string name="ipq_title">IP Quality &amp; Risk Check</string>
+    <string name="ipq_subtitle">Inspect exit IP reputation, ASN, and service reachability</string>
+    <string name="ipq_btn_check">Check Now</string>
+    <string name="ipq_checking">Checking IP…</string>
+    <string name="ipq_risk_low">Low Risk</string>
+    <string name="ipq_risk_medium">Medium Risk</string>
+    <string name="ipq_risk_high">High Risk</string>
+    <string name="ipq_score_fmt">Score %1$d/100</string>
+    <string name="ipq_google">Google</string>
+    <string name="ipq_chatgpt">ChatGPT</string>
+    <string name="ipq_netflix">Netflix</string>
+    <string name="ipq_youtube">YouTube</string>
+    <string name="ipq_failed">IP quality check failed</string>
+
+    <string name="home_quick_actions">Quick Controls</string>
+    <string name="quick_presets_title">Service Presets</string>
+    <string name="quick_presets_sub_fmt">%1$d active</string>
+    <string name="quick_wifi_title">Wi-Fi Bypass</string>
+    <string name="quick_wifi_on_fmt">%1$d SSID(s)</string>
+    <string name="quick_wifi_off">Off</string>
+    <string name="quick_sniffer_title">Protocol Sniffer</string>
+    <string name="quick_sniffer_on">Active</string>
+    <string name="quick_sniffer_off">Off</string>
+    <string name="quick_backup_title">Backup &amp; Restore</string>
+    <string name="quick_backup_sub">Export / Import JSON</string>
+
+    <string name="split_tab_presets_fmt">Presets (%1$d)</string>
+    <string name="presets_header_title">Remote Service Presets</string>
+    <string name="presets_header_desc">1-tap visual routing rules synced from ModBox cloud (with offline cache).</string>
+    <string name="presets_refresh">Refresh</string>
+    <string name="presets_refreshed_fmt">Synced %1$d service presets</string>
+    <string name="presets_refresh_failed">Offline — using cached presets</string>
+    <string name="presets_rules_count_fmt">%1$d rules • %2$s</string>
+
+    <string name="settings_sniffer_enable">Protocol Sniffer (TLS/HTTP domain detection)</string>
+    <string name="settings_sniffer_override">Override Destination with Sniffed Domain</string>
+    <string name="settings_section_wifi">On-Demand Wi-Fi Auto-Bypass</string>
+    <string name="settings_wifi_enable">Auto-Bypass on Trusted Wi-Fi SSIDs</string>
+    <string name="settings_wifi_auto_reconnect">Auto-Reconnect when leaving trusted Wi-Fi</string>
+    <string name="settings_wifi_perm_hint">Location permission is required on Android to read the current Wi-Fi SSID.</string>
+    <string name="settings_wifi_grant_perm">Grant Location Permission</string>
+    <string name="settings_wifi_current_fmt">Current Wi-Fi: %1$s</string>
+    <string name="settings_wifi_add_current">Add Current Wi-Fi</string>
+    <string name="settings_wifi_ssid_label">Trusted Wi-Fi SSID</string>
+    <string name="settings_wifi_add_btn">Add</string>
+    <string name="settings_wifi_empty">No trusted Wi-Fi networks added yet.</string>
+
+    <string name="settings_section_backup">Full Backup &amp; Restore</string>
+    <string name="settings_backup_desc">Export or restore all profiles, subscriptions, split-tunnel rules, Wi-Fi rules, and settings as a single JSON file.</string>
+    <string name="settings_backup_export">Export Backup (.json)</string>
+    <string name="settings_backup_import">Import Backup (.json)</string>
+    <string name="toast_backup_exported">Backup exported successfully</string>
+    <string name="toast_backup_imported_fmt">Restored %1$d server(s) and settings</string>
+    <string name="toast_backup_failed_fmt">Backup error: %1$s</string>
 </resources>

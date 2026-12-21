@@ -6,13 +6,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 object ModBoxColors {
-    val Bg = Color(0xFF0B0D12)
-    val BgElevated = Color(0xFF121620)
-    val Card = Color(0xFF161B27)
-    val CardHover = Color(0xFF1C2231)
-    val Border = Color(0x1CFFFFFF)
-    val TextPrimary = Color(0xFFEEF2F7)
-    val TextMuted = Color(0xFF8B95A7)
+    val Bg = Color(0xFF090B10)
+    val BgElevated = Color(0xFF10141E)
+    val Card = Color(0xFF151A26)
+    val CardSubtle = Color(0xFF121722)
+    val CardHover = Color(0xFF1C2333)
+    val Border = Color(0x1AFFFFFF)
+    val BorderStrong = Color(0x2EFFFFFF)
+    val TextPrimary = Color(0xFFF1F5F9)
+    val TextMuted = Color(0xFF94A3B8)
     val Green = Color(0xFF22C55E)
     val Red = Color(0xFFEF4444)
     val Blue = Color(0xFF38BDF8)
