@@ -138,8 +138,22 @@ class V138FeaturesTest {
     @Test
     fun presetsRepository_togglesRulesCleanly() {
         val defaults = PresetsRepository.bundledDefaults()
-        assertTrue(defaults.presets.size >= 7)
-        val yt = defaults.presets.first { it.id == "youtube" }
+        assertTrue(defaults.presets.isEmpty())
+
+        val parsedEmpty = PresetsRepository.parsePayload("""{"schema_version":1,"version":2,"updated_at":"2026-12-21T18:00:00Z","presets":[]}""")
+        assertNotNull(parsedEmpty)
+        assertTrue(parsedEmpty!!.presets.isEmpty())
+
+        val yt = com.modbox.vpn.model.ServicePreset(
+            id = "youtube",
+            name = "YouTube",
+            name_ar = "يوتيوب",
+            icon = "▶",
+            category = "streaming",
+            default_action = "proxy",
+            android_packages = listOf("com.google.android.youtube"),
+            domains = listOf("youtube.com", "googlevideo.com", "ytimg.com", "youtu.be")
+        )
 
         val initial = SplitTunnelConfig(websites = emptyList())
         assertFalse(PresetsRepository.isPresetActive(yt, initial))

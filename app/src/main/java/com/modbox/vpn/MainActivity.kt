@@ -178,34 +178,49 @@ class MainActivity : AppCompatActivity() {
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
                         if (!isWide) {
-                            NavigationBar(containerColor = ModBoxColors.BgElevated) {
-                                visibleTabs.forEach { dest ->
-                                    val label = stringResource(dest.labelRes)
-                                    NavigationBarItem(
-                                        selected = currentTab == dest,
-                                        onClick = {
-                                            if (dest != NavDest.SETTINGS) settingsSubPage = null
-                                            else if (currentTab == NavDest.SETTINGS) settingsSubPage = null
-                                            currentTab = dest
-                                        },
-                                        icon = {
-                                            Icon(
-                                                imageVector = dest.icon,
-                                                contentDescription = label,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = label,
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        alwaysShowLabel = true
-                                    )
+                            Column {
+                                HorizontalDivider(thickness = 1.dp, color = ModBoxColors.Border)
+                                NavigationBar(
+                                    containerColor = ModBoxColors.BgElevated,
+                                    tonalElevation = 0.dp
+                                ) {
+                                    val accent = MaterialTheme.colorScheme.primary
+                                    visibleTabs.forEach { dest ->
+                                        val label = stringResource(dest.labelRes)
+                                        NavigationBarItem(
+                                            selected = currentTab == dest,
+                                            onClick = {
+                                                if (dest != NavDest.SETTINGS) settingsSubPage = null
+                                                else if (currentTab == NavDest.SETTINGS) settingsSubPage = null
+                                                currentTab = dest
+                                            },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = accent,
+                                                selectedTextColor = accent,
+                                                indicatorColor = accent.copy(alpha = 0.14f),
+                                                unselectedIconColor = ModBoxColors.TextMuted,
+                                                unselectedTextColor = ModBoxColors.TextMuted
+                                            ),
+                                            icon = {
+                                                Icon(
+                                                    imageVector = dest.icon,
+                                                    contentDescription = label,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = if (currentTab == dest) FontWeight.SemiBold else FontWeight.Normal,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            alwaysShowLabel = true
+                                        )
+                                    }
                                 }
                             }
                         }

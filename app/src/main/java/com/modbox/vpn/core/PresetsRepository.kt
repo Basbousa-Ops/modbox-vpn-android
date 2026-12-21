@@ -22,84 +22,15 @@ object PresetsRepository {
 
     fun bundledDefaults(): PresetsPayload = PresetsPayload(
         schema_version = 1,
-        version = 1,
+        version = 2,
         updated_at = "2026-12-21T18:00:00Z",
-        presets = listOf(
-            ServicePreset(
-                id = "youtube",
-                name = "YouTube",
-                name_ar = "يوتيوب",
-                icon = "▶️",
-                category = "streaming",
-                default_action = "proxy",
-                android_packages = listOf("com.google.android.youtube"),
-                domains = listOf("youtube.com", "googlevideo.com", "ytimg.com", "youtu.be")
-            ),
-            ServicePreset(
-                id = "discord",
-                name = "Discord",
-                name_ar = "ديسكورد",
-                icon = "💬",
-                category = "communication",
-                default_action = "proxy",
-                android_packages = listOf("com.discord"),
-                domains = listOf("discord.com", "discord.gg", "discordapp.com", "discordapp.net")
-            ),
-            ServicePreset(
-                id = "openai",
-                name = "ChatGPT / OpenAI",
-                name_ar = "شات جي بي تي",
-                icon = "🤖",
-                category = "ai",
-                default_action = "proxy",
-                android_packages = listOf("com.openai.chatgpt"),
-                domains = listOf("openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com")
-            ),
-            ServicePreset(
-                id = "egyptian_banks",
-                name = "Egyptian Banks",
-                name_ar = "البنوك المصرية",
-                icon = "🏦",
-                category = "banking",
-                default_action = "direct",
-                domains = listOf("nbe.com.eg", "banquemisr.com", "cibeg.com", "instapay.eg")
-            ),
-            ServicePreset(
-                id = "gaming",
-                name = "Gaming",
-                name_ar = "الألعاب",
-                icon = "🎮",
-                category = "gaming",
-                default_action = "direct",
-                domains = listOf("steampowered.com", "steamcommunity.com", "epicgames.com", "riotgames.com")
-            ),
-            ServicePreset(
-                id = "netflix",
-                name = "Netflix",
-                name_ar = "نتفليكس",
-                icon = "🎬",
-                category = "streaming",
-                default_action = "proxy",
-                android_packages = listOf("com.netflix.mediaclient"),
-                domains = listOf("netflix.com", "nflxvideo.net", "nflximg.net")
-            ),
-            ServicePreset(
-                id = "telegram",
-                name = "Telegram",
-                name_ar = "تيليجرام",
-                icon = "✈️",
-                category = "communication",
-                default_action = "proxy",
-                android_packages = listOf("org.telegram.messenger"),
-                domains = listOf("telegram.org", "t.me", "tdesktop.com")
-            )
-        )
+        presets = emptyList()
     )
 
     fun parsePayload(json: String): PresetsPayload? {
         return runCatching {
             val parsed = gson.fromJson(json, PresetsPayload::class.java)
-            if (parsed != null && parsed.presets.isNotEmpty()) parsed else null
+            if (parsed != null && parsed.presets != null) parsed else null
         }.getOrNull()
     }
 
