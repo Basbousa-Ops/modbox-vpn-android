@@ -3,8 +3,12 @@ package com.modbox.vpn
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.VpnService
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -81,6 +85,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         AppRepository.init(applicationContext)
         requestNotificationPermissionIfNeeded()
+        requestBatteryOptimizationExemptionIfNeeded()
 
         setContent {
             // Only collect the lightweight theme & language fields at root so background
@@ -125,6 +130,7 @@ class MainActivity : AppCompatActivity() {
             }
             var currentTab by remember { mutableStateOf(NavDest.DASHBOARD) }
             var settingsSubPage by remember { mutableStateOf<SettingsSubPage?>(null) }
+            var dismissedUpdateVersion by remember { mutableStateOf<String?>(null) }
             val isWide = LocalConfiguration.current.screenWidthDp >= 600
 
             BackHandler(enabled = currentTab == NavDest.SETTINGS && settingsSubPage != null) {
@@ -258,6 +264,8 @@ class MainActivity : AppCompatActivity() {
                                 NavDest.DASHBOARD -> DashboardScreen(
                                     onToggleVpn = { toggleVpn() },
                                     onOpenServers = { currentTab = NavDest.SERVERS },
+                                    dismissedUpdateVersion = dismissedUpdateVersion,
+                                    onDismissUpdateBanner = { dismissedUpdateVersion = it },
                                     onToast = ::toast
                                 )
                                 NavDest.SERVERS -> ServersScreen(
@@ -331,6 +339,22 @@ class MainActivity : AppCompatActivity() {
             else -> LocaleListCompat.getEmptyLocaleList()
         }
         AppCompatDelegate.setApplicationLocales(locales)
+    }
+
+    private fun requestBatteryOptimizationExemptionIfNeeded() {
+        try {
+            val prefs = getSharedPreferences("modbox_prefs", MODE_PRIVATE)
+            if (prefs.getBoolean("battery_opt_prompted", false)) return
+            val pm = getSystemService(POWER_SERVICE) as? PowerManager ?: return
+            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                prefs.edit().putBoolean("battery_opt_prompted", true).apply()
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {

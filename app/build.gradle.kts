@@ -38,14 +38,34 @@ android {
         // Target API 28 (compileSdk 35) so Android permits executing dynamically updated
         // sing-box & usque ARM64 binaries from private app storage without rebuilding the APK.
         targetSdk = 28
-        versionCode = 9
-        versionName = "1.3.3"
+        versionCode = 12
+        versionName = "1.3.6"
 
         buildConfigField("String", "LOG_INGEST_URL", quoteBuildConfigString(logIngestUrl))
         buildConfigField("String", "LOG_INGEST_KEY", quoteBuildConfigString(logIngestKey))
 
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    gradle.taskGraph.whenReady {
+        val isReleaseBuild = allTasks.any { task ->
+            task.project == project &&
+                task.name in setOf(
+                    "assembleRelease",
+                    "bundleRelease",
+                    "packageRelease",
+                    "packageReleaseBundle",
+                    "generateReleaseBuildConfig",
+                    "compileReleaseKotlin"
+                )
+        }
+        if (isReleaseBuild && (logIngestUrl.isBlank() || logIngestKey.isBlank())) {
+            throw org.gradle.api.GradleException(
+                "Release build requires non-blank MODBOX_LOG_INGEST_URL (logIngestUrl) and " +
+                    "MODBOX_LOG_INGEST_KEY (logIngestKey) via -P properties, keystore.properties, or env vars."
+            )
         }
     }
 

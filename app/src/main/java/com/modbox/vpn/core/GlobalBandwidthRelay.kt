@@ -6,7 +6,14 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.Collections
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.min
 
@@ -65,9 +72,20 @@ class GlobalBandwidthRelay(
     private val onLog: ((String) -> Unit)? = null
 ) {
     companion object {
+        const val MAX_CONCURRENT_CONNECTIONS = 32
+
         fun rateToBytesPerSec(rate: Double, unit: String): Double {
             val v = max(0.05, rate)
             return if (unit.trim() == "MB/s") v * 1_000_000.0 else (v * 1_000_000.0) / 8.0
+        }
+
+        private fun createDaemonThreadFactory(prefix: String): ThreadFactory {
+            val seq = AtomicInteger(1)
+            return ThreadFactory { runnable ->
+                Thread(runnable, "$prefix${seq.getAndIncrement()}").apply {
+                    isDaemon = true
+                }
+            }
         }
     }
 
@@ -76,6 +94,12 @@ class GlobalBandwidthRelay(
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
+    @Volatile
+    internal var clientExecutor: ThreadPoolExecutor? = null
+        private set
+    @Volatile
+    internal var pipeExecutor: ThreadPoolExecutor? = null
+        private set
     private val activeSockets = Collections.synchronizedSet(mutableSetOf<Socket>())
 
     @Volatile
@@ -89,6 +113,27 @@ class GlobalBandwidthRelay(
 
     fun start(): Int {
         stop()
+        val clientExec = ThreadPoolExecutor(
+            0,
+            MAX_CONCURRENT_CONNECTIONS,
+            60L,
+            TimeUnit.SECONDS,
+            SynchronousQueue(),
+            createDaemonThreadFactory("mb-cap-conn-")
+        )
+        val pipeExec = ThreadPoolExecutor(
+            MAX_CONCURRENT_CONNECTIONS,
+            MAX_CONCURRENT_CONNECTIONS,
+            60L,
+            TimeUnit.SECONDS,
+            SynchronousQueue(),
+            createDaemonThreadFactory("mb-cap-up-")
+        ).apply {
+            allowCoreThreadTimeOut(true)
+        }
+        clientExecutor = clientExec
+        pipeExecutor = pipeExec
+
         val srv = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
         serverSocket = srv
         port = srv.localPort
@@ -107,7 +152,19 @@ class GlobalBandwidthRelay(
                 } catch (_: Exception) {
                 }
                 activeSockets.add(client)
-                Thread({ handleClient(client) }, "mb-cap-conn").apply { isDaemon = true }.start()
+                try {
+                    val exec = clientExecutor
+                    if (exec == null || !running.get()) {
+                        throw RejectedExecutionException("Relay stopped")
+                    }
+                    exec.execute { handleClient(client) }
+                } catch (_: RejectedExecutionException) {
+                    activeSockets.remove(client)
+                    try {
+                        client.close()
+                    } catch (_: Exception) {
+                    }
+                }
             }
         }, "mb-cap-accept").apply {
             isDaemon = true
@@ -124,6 +181,8 @@ class GlobalBandwidthRelay(
         } catch (_: Exception) {
         }
         serverSocket = null
+        acceptThread?.interrupt()
+        acceptThread = null
         synchronized(activeSockets) {
             activeSockets.forEach {
                 try {
@@ -133,11 +192,22 @@ class GlobalBandwidthRelay(
             }
             activeSockets.clear()
         }
+        try {
+            clientExecutor?.shutdownNow()
+        } catch (_: Exception) {
+        }
+        clientExecutor = null
+        try {
+            pipeExecutor?.shutdownNow()
+        } catch (_: Exception) {
+        }
+        pipeExecutor = null
         port = 0
     }
 
     private fun handleClient(client: Socket) {
         var upstream: Socket? = null
+        var upFuture: Future<*>? = null
         try {
             upstream = Socket("127.0.0.1", upstreamPort).apply {
                 tcpNoDelay = true
@@ -154,14 +224,17 @@ class GlobalBandwidthRelay(
             val uIn = upstream.getInputStream()
             val uOut = upstream.getOutputStream()
 
-            val tUp = Thread({ pipe(cIn, uOut, upBucket, upstream) }, "mb-cap-up").apply {
-                isDaemon = true
-                start()
+            val exec = pipeExecutor
+            if (exec == null || !running.get()) {
+                throw RejectedExecutionException("Relay stopped")
             }
+            val upstreamSock = upstream
+            upFuture = exec.submit { pipe(cIn, uOut, upBucket, upstreamSock) }
             pipe(uIn, cOut, downBucket, client)
-            tUp.join()
+            upFuture.get()
         } catch (_: Exception) {
         } finally {
+            upFuture?.cancel(true)
             activeSockets.remove(client)
             try {
                 client.close()

@@ -362,6 +362,9 @@
     <string name="toast_updates_checked">تم فحص GitHub Releases والمصادر الرسمية</string>
     <string name="toast_updates_warn_fmt">اكتمل الفحص مع %1$d تحذير</string>
     <string name="toast_updates_url_saved">تم حفظ إعدادات التحديث</string>
+    <string name="update_banner_title_fmt">يتوفر تحديث جديد: v%1$s</string>
+    <string name="update_banner_update_now">تحديث الآن</string>
+    <string name="update_banner_later">لاحقاً</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">الإعدادات</string>

@@ -362,6 +362,9 @@
     <string name="toast_updates_checked">Checked GitHub Releases &amp; upstream feeds</string>
     <string name="toast_updates_warn_fmt">Check finished with %1$d warning(s)</string>
     <string name="toast_updates_url_saved">Saved updater settings</string>
+    <string name="update_banner_title_fmt">New update available: v%1$s</string>
+    <string name="update_banner_update_now">Update Now</string>
+    <string name="update_banner_later">Later</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">Settings</string>

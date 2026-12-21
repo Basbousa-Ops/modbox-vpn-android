@@ -3,6 +3,14 @@ package com.modbox.vpn.core
 object RouteUtils {
     const val TUN_IPV4_CIDR = "172.19.0.0/30"
 
+    val SYSTEM_BYPASS_PACKAGES = listOf(
+        "com.android.shell",
+        "com.android.settings"
+    )
+
+    fun filterAppPackages(packages: Collection<String>, selfPackage: String): List<String> =
+        packages.filter { it != selfPackage && it !in SYSTEM_BYPASS_PACKAGES }.distinct()
+
     val LAN_EXCLUDE_IPV4_CIDRS = listOf(
         "0.0.0.0/8",
         "10.0.0.0/8",

@@ -15,6 +15,7 @@ dist/
 
 # Local config, keystores & secrets
 local.properties
+keystore.properties
 *.jks
 *.keystore
 *.key

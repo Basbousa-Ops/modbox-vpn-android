@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -34,7 +35,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.modbox.vpn.BuildConfig
 import com.modbox.vpn.R
+import com.modbox.vpn.core.UpdaterManager
 import com.modbox.vpn.core.UriParser
 import com.modbox.vpn.data.AppRepository
 import com.modbox.vpn.model.ConnectionPhase
@@ -61,10 +64,27 @@ private data class SpeedSnapshot(
 fun DashboardScreen(
     onToggleVpn: () -> Unit,
     onOpenServers: () -> Unit,
+    dismissedUpdateVersion: String? = null,
+    onDismissUpdateBanner: (String) -> Unit = {},
     onToast: (String) -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var showImportDialog by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+
+    val updateSummary by AppRepository.updateSummary.collectAsStateWithLifecycle()
+    val showUpdateBanner = remember(updateSummary, dismissedUpdateVersion) {
+        val latest = updateSummary.appLatest.trim()
+        val isGenuinelyNewer = latest.isNotEmpty() && (
+            UpdaterManager.isNewer(latest, BuildConfig.VERSION_NAME) ||
+                updateSummary.appLatestVersionCode > BuildConfig.VERSION_CODE
+            )
+        updateSummary.appUpdateAvailable &&
+            isGenuinelyNewer &&
+            updateSummary.appDownloadUrl.isNotBlank() &&
+            dismissedUpdateVersion != latest
+    }
 
     val parseFailedMsg = stringResource(R.string.toast_import_parse_failed)
     val subEmptyMsg = stringResource(R.string.toast_sub_empty)
@@ -77,6 +97,30 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         DashboardHeader()
+
+        if (showUpdateBanner) {
+            UpdateAvailableBannerCard(
+                version = updateSummary.appLatest.trim().removePrefix("v").removePrefix("V"),
+                isDownloading = isDownloadingUpdate,
+                onUpdateNow = {
+                    if (isDownloadingUpdate) return@UpdateAvailableBannerCard
+                    isDownloadingUpdate = true
+                    scope.launch {
+                        val res = UpdaterManager.downloadAndInstallApk(
+                            context = context,
+                            downloadUrl = updateSummary.appDownloadUrl,
+                            expectedSha256 = updateSummary.appSha256
+                        )
+                        isDownloadingUpdate = false
+                        res.fold(
+                            onSuccess = { msg -> onToast(msg) },
+                            onFailure = { err -> onToast(err.message ?: "Update failed") }
+                        )
+                    }
+                },
+                onDismiss = { onDismissUpdateBanner(updateSummary.appLatest.trim()) }
+            )
+        }
 
         HeroConnectCard(
             onToggleVpn = onToggleVpn,
@@ -93,7 +137,7 @@ fun DashboardScreen(
 
     if (showImportDialog) {
         val defaultSubName = stringResource(R.string.import_tab_sub)
-        val res = androidx.compose.ui.platform.LocalContext.current.resources
+        val res = context.resources
         ImportConfigDialog(
             onDismiss = { showImportDialog = false },
             onImportText = { raw ->
@@ -126,6 +170,101 @@ fun DashboardScreen(
             },
             onToast = onToast
         )
+    }
+}
+
+@Composable
+private fun UpdateAvailableBannerCard(
+    version: String,
+    isDownloading: Boolean,
+    onUpdateNow: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = ModBoxColors.Card
+        ),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(accent.copy(alpha = 0.08f))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = accent.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.padding(8.dp).size(20.dp)
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.update_banner_title_fmt, version),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ModBoxColors.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    enabled = !isDownloading
+                ) {
+                    Text(
+                        text = stringResource(R.string.update_banner_later),
+                        color = ModBoxColors.TextMuted,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Button(
+                    onClick = onUpdateNow,
+                    enabled = !isDownloading,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    if (isDownloading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.updates_downloading),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.update_banner_update_now),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

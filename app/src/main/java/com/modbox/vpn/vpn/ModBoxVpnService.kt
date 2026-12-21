@@ -133,6 +133,41 @@ class ModBoxVpnService : VpnService() {
     private var lastNotifContent: String = ""
     @Volatile
     private var lastNotifAtMs: Long = 0L
+    private val wakeLockGuard = Any()
+    private var tunnelWakeLock: PowerManager.WakeLock? = null
+    @Volatile
+    private var consecutiveCoreRestarts: Int = 0
+    @Volatile
+    private var lastCoreRestartAtMs: Long = 0L
+
+    private fun acquireTunnelWakeLock() {
+        synchronized(wakeLockGuard) {
+            try {
+                val existing = tunnelWakeLock
+                if (existing != null && existing.isHeld) return
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+                val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ModBoxVpn:TunnelKeepAlive").apply {
+                    setReferenceCounted(false)
+                }
+                wl.acquire()
+                tunnelWakeLock = wl
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun releaseTunnelWakeLock() {
+        synchronized(wakeLockGuard) {
+            try {
+                val wl = tunnelWakeLock
+                tunnelWakeLock = null
+                if (wl != null && wl.isHeld) {
+                    wl.release()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     private fun pickFreePort(): Int = ServerSocket(0).use { it.localPort }
 
@@ -239,6 +274,7 @@ class ModBoxVpnService : VpnService() {
         logJob = null
 
         unregisterUnderlyingNetworkCallback()
+        releaseTunnelWakeLock()
 
         val pfd = tunInterface
         tunInterface = null
@@ -914,23 +950,33 @@ class ModBoxVpnService : VpnService() {
         }
         updateNotification(getString(R.string.vpn_notif_connected, currentProfileName), force = true)
         ModBoxTileService.requestUpdate(this)
+        acquireTunnelWakeLock()
         startStatsLoop()
 
         // Launch session-scoped runtime stall watchdog when connected on primary port 443
         if (!failoverActive && fallbackProfile != null) {
             healthJob?.cancel()
             healthJob = serviceScope.launch {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 RealityFailoverHelper.runStallWatchdog(
                     intervalMs = RealityFailoverHelper.DEFAULT_WATCHDOG_INTERVAL_MS,
                     failureThreshold = RealityFailoverHelper.DEFAULT_STALL_FAILURE_THRESHOLD,
                     isSessionActive = { activeSessionId == sessionId },
                     probe = {
-                        verifyOutboundConnectivity(
-                            clashApiPort = engine.clashApiPort,
-                            clashSecret = clashSecret,
-                            mixedPort = engine.mixedPort,
-                            splitMode = split.mode.lowercase()
-                        )
+                        val screenOn = pm?.isInteractive ?: true
+                        val inDoze = pm?.isDeviceIdleMode == true
+                        val hasNet = cm == null || findActivePhysicalNetwork(cm) != null
+                        if (!screenOn || inDoze || !hasNet) {
+                            true
+                        } else {
+                            verifyOutboundConnectivity(
+                                clashApiPort = engine.clashApiPort,
+                                clashSecret = clashSecret,
+                                mixedPort = engine.mixedPort,
+                                splitMode = split.mode.lowercase()
+                            )
+                        }
                     },
                     onStallDetected = {
                         if (activeSessionId != sessionId) {
@@ -975,7 +1021,10 @@ class ModBoxVpnService : VpnService() {
                     },
                     onFailoverFailed = {
                         if (activeSessionId == sessionId) {
-                            failAndStop("Tunnel stalled on port ${profile.port} and fallback port ${fallbackProfile.port} also failed.")
+                            AppRepository.addLog(
+                                "WARN",
+                                "Tunnel stalled on port ${profile.port} and fallback port ${fallbackProfile.port} did not respond; keeping VPN service alive."
+                            )
                         }
                     }
                 )
@@ -1102,7 +1151,22 @@ class ModBoxVpnService : VpnService() {
                     if (failoverInProgress) {
                         continue
                     }
-                    AppRepository.addLog("ERROR", "sing-box core exited unexpectedly.")
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - lastCoreRestartAtMs > 120_000L) {
+                        consecutiveCoreRestarts = 0
+                    }
+                    lastCoreRestartAtMs = nowMs
+                    consecutiveCoreRestarts += 1
+                    if (consecutiveCoreRestarts <= 5) {
+                        AppRepository.addLog(
+                            "WARN",
+                            "sing-box core exited unexpectedly; auto-reconnecting (attempt $consecutiveCoreRestarts/5)..."
+                        )
+                        delay(1500L)
+                        startReconnect(this@ModBoxVpnService)
+                        return@launch
+                    }
+                    AppRepository.addLog("ERROR", "sing-box core exited unexpectedly (max auto-restarts reached).")
                     stopTunnel(updateState = true, errorMsg = "Core exited unexpectedly")
                     stopSelf()
                     return@launch
@@ -1199,6 +1263,7 @@ class ModBoxVpnService : VpnService() {
         statsJob = null
 
         unregisterUnderlyingNetworkCallback()
+        releaseTunnelWakeLock()
 
         synchronized(tproxyLock) {
             try {

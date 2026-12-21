@@ -124,6 +124,54 @@ class UpdaterManagerTest {
     }
 
     @Test
+    fun reconcileSummaryWithInstalledChecks136Against135AndEqualOrOlder() {
+        val remote136 = com.modbox.vpn.model.UpdateCheckSummary(
+            appLatest = "1.3.6",
+            appLatestVersionCode = 12,
+            appUpdateAvailable = true,
+            appDownloadUrl = "https://github.com/${UpdaterManager.DEFAULT_GITHUB_REPO}/releases/download/v1.3.6/ModBoxVPN-android-1.3.6.apk"
+        )
+
+        val newer = UpdaterManager.reconcileSummaryWithInstalled(
+            summary = remote136,
+            coreCurrent = "1.14.9",
+            coreSource = "Bundled",
+            usqueCurrent = "4.2.1",
+            usqueSource = "Bundled",
+            tunnelCurrent = "2.21.0",
+            appVersionName = "1.3.5",
+            appVersionCode = 11
+        )
+        assertTrue(newer.appUpdateAvailable)
+        assertEquals("1.3.6", newer.appLatest)
+        assertEquals(12, newer.appLatestVersionCode)
+
+        val equal = UpdaterManager.reconcileSummaryWithInstalled(
+            summary = remote136,
+            coreCurrent = "1.14.9",
+            coreSource = "Bundled",
+            usqueCurrent = "4.2.1",
+            usqueSource = "Bundled",
+            tunnelCurrent = "2.21.0",
+            appVersionName = "1.3.6",
+            appVersionCode = 12
+        )
+        assertFalse(equal.appUpdateAvailable)
+
+        val older = UpdaterManager.reconcileSummaryWithInstalled(
+            summary = remote136,
+            coreCurrent = "1.14.9",
+            coreSource = "Bundled",
+            usqueCurrent = "4.2.1",
+            usqueSource = "Bundled",
+            tunnelCurrent = "2.21.0",
+            appVersionName = "1.3.7",
+            appVersionCode = 13
+        )
+        assertFalse(older.appUpdateAvailable)
+    }
+
+    @Test
     fun reconcileSummaryHandlesLegacyGsonNullFields() {
         val legacy = com.google.gson.Gson().fromJson(
             """{"tunnelCurrent":"2.19.3","tunnelLatest":"2.21.0","tunnelUpdateAvailable":true}""",
