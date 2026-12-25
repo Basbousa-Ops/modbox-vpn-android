@@ -876,7 +876,7 @@ class SshRotationTest {
                 val relayPort = relay.start()
                 try {
                     val closedLatch = CountDownLatch(1)
-                    val startMs = System.currentTimeMillis()
+                    var abortStartMs = 0L
                     Socket("127.0.0.1", relayPort).use { client ->
                         client.soTimeout = 3_000
                         val out = client.getOutputStream()
@@ -886,6 +886,7 @@ class SshRotationTest {
                         val b = ByteArray(1024)
                         assertTrue(input.read(b) > 0)
 
+                        abortStartMs = System.currentTimeMillis()
                         out.write(ByteArray(10_240) { 0x6A })
                         out.flush()
 
@@ -897,7 +898,7 @@ class SshRotationTest {
                             }
                         }
                     }
-                    val elapsedMs = System.currentTimeMillis() - startMs
+                    val elapsedMs = System.currentTimeMillis() - abortStartMs
                     assertTrue("TLS stream must abort immediately without hanging on close_notify", closedLatch.await(3, TimeUnit.SECONDS))
                     assertTrue("Expected fast TLS abort (< 2500ms), took ${elapsedMs}ms", elapsedMs < 2500L)
                     assertTrue(

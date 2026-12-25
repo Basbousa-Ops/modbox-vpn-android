@@ -240,12 +240,15 @@ class SshPayloadRelay(
         }
 
         fun flushIfDirty() {
-            val dirty = synchronized(memLock) {
-                checkRolloverLocked(dateProvider())
-                unflushedBytes > 0L || pendingRollover
-            }
-            if (dirty) {
-                flush(force = true)
+            if (file == null) return
+            synchronized(lockForFile(file)) {
+                val dirty = synchronized(memLock) {
+                    checkRolloverLocked(dateProvider())
+                    unflushedBytes > 0L || pendingRollover
+                }
+                if (dirty) {
+                    flush(force = true)
+                }
             }
         }
 
