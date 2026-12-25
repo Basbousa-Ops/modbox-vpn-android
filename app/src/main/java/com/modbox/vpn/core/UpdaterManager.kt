@@ -156,7 +156,8 @@ object UpdaterManager {
         var apkUrl = ""
         var apkSha = ""
         var sumsUrl = ""
-        var manifestAssetUrl = ""
+        var manifestAndroidUrl = ""
+        var manifestFallbackUrl = ""
 
         assets?.forEach { el ->
             if (!el.isJsonObject) return@forEach
@@ -173,10 +174,13 @@ object UpdaterManager {
                 }
             } else if (low in setOf("sha256sums.txt", "sha256sums", "checksums.txt") && sumsUrl.isEmpty()) {
                 sumsUrl = dl
-            } else if (low == "manifest.json" && manifestAssetUrl.isEmpty()) {
-                manifestAssetUrl = dl
+            } else if (low == "manifest-android.json" && manifestAndroidUrl.isEmpty()) {
+                manifestAndroidUrl = dl
+            } else if (low == "manifest.json" && manifestFallbackUrl.isEmpty()) {
+                manifestFallbackUrl = dl
             }
         }
+        val manifestAssetUrl = manifestAndroidUrl.ifEmpty { manifestFallbackUrl }
 
         if (apkSha.isEmpty() && apkName.isNotEmpty() && sumsUrl.isNotEmpty() && fetchText != null) {
             runCatching { fetchText(sumsUrl) }.getOrNull()?.let { sumsText ->
@@ -503,11 +507,15 @@ object UpdaterManager {
             CoreBinaryManager.probeSingboxVersion(context)
         } else {
             parseSemver(AppRepository.vpnState.value.coreVersion)
-                .takeIf { it.isNotEmpty() }?.joinToString(".") ?: "1.14.4"
+                .takeIf { it.isNotEmpty() }?.joinToString(".") ?: CoreBinaryManager.BUNDLED_SINGBOX_FALLBACK_VER
         }
         val coreSource = if (context != null && CoreBinaryManager.isUsingDynamicSingbox(context)) "Dynamic" else "Bundled"
 
-        val usqueCurrent = if (context != null) CoreBinaryManager.probeUsqueVersion(context) else "4.2.1"
+        val usqueCurrent = if (context != null) {
+            CoreBinaryManager.probeUsqueVersion(context)
+        } else {
+            CoreBinaryManager.BUNDLED_USQUE_FALLBACK_VER
+        }
         val usqueSource = if (context != null && CoreBinaryManager.isUsingDynamicUsque(context)) "Dynamic" else "Bundled"
 
         // 1. Check sing-box official Android ARM64 release

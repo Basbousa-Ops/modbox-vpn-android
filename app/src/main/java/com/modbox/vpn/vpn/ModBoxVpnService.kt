@@ -1116,9 +1116,10 @@ class ModBoxVpnService : VpnService() {
                     if (conn.responseCode == 200) {
                         val body = conn.inputStream.bufferedReader().readText()
                         val ver = try {
-                            JsonParser.parseString(body).asJsonObject.get("version")?.asString ?: "1.14.4"
+                            JsonParser.parseString(body).asJsonObject.get("version")?.asString
+                                ?: CoreBinaryManager.BUNDLED_SINGBOX_FALLBACK_VER
                         } catch (_: Exception) {
-                            "1.14.4"
+                            CoreBinaryManager.BUNDLED_SINGBOX_FALLBACK_VER
                         }
                         return "sing-box $ver"
                     }

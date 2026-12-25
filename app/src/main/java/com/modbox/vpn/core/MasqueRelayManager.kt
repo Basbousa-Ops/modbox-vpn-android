@@ -20,7 +20,7 @@ import java.net.ServerSocket
 import java.net.Socket
 
 /**
- * Manages a native `libusque.so` (usque v4.2.1) Cloudflare WARP MASQUE subprocess
+ * Manages a native `libusque.so` (usque v5.0.0) Cloudflare WARP MASQUE subprocess
  * exposing a local dual-stack SOCKS5 proxy on `127.0.0.1:<port>`.
  *
  * Auto-registers a free Cloudflare WARP MASQUE config at `${filesDir}/masque_<id>.json`

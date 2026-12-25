@@ -34,15 +34,7 @@ data class WebsiteRule(
 
 data class SplitTunnelConfig(
     val mode: String = "global", // global, bypass, proxy_only
-    val websites: List<WebsiteRule> = listOf(
-        WebsiteRule(
-            id = "default-porn-bypass",
-            value = "geosite:category-porn",
-            matchType = "rule_set",
-            action = "direct",
-            enabled = true
-        )
-    ),
+    val websites: List<WebsiteRule> = emptyList(),
     val appPackages: List<String> = emptyList()
 )
 
@@ -132,14 +124,14 @@ data class UpdaterSettings(
 
 data class UpdateCheckSummary(
     val checkedAt: Long = 0L,
-    val coreCurrent: String = "1.14.4",
+    val coreCurrent: String = com.modbox.vpn.core.CoreBinaryManager.BUNDLED_SINGBOX_FALLBACK_VER,
     val coreLatest: String = "",
     val coreUpdateAvailable: Boolean = false,
     val coreReleaseUrl: String = "",
     val coreDownloadUrl: String = "",
     val coreAssetName: String = "",
     val coreSource: String = "Bundled",
-    val usqueCurrent: String = "4.2.1",
+    val usqueCurrent: String = com.modbox.vpn.core.CoreBinaryManager.BUNDLED_USQUE_FALLBACK_VER,
     val usqueLatest: String = "",
     val usqueUpdateAvailable: Boolean = false,
     val usqueDownloadUrl: String = "",
@@ -172,7 +164,7 @@ data class VpnState(
     val totalUpBytes: Long = 0L,
     val totalDownBytes: Long = 0L,
     val errorMessage: String? = null,
-    val coreVersion: String = "sing-box 1.14.4"
+    val coreVersion: String = "sing-box ${com.modbox.vpn.core.CoreBinaryManager.BUNDLED_SINGBOX_FALLBACK_VER}"
 )
 
 data class TrafficSample(

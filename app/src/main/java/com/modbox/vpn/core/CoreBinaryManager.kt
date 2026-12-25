@@ -25,14 +25,24 @@ import java.util.zip.ZipInputStream
 object CoreBinaryManager {
     private const val SINGBOX_BIN_NAME = "sing-box"
     private const val USQUE_BIN_NAME = "usque"
-    private const val BUNDLED_SINGBOX_FALLBACK_VER = "1.14.4"
-    private const val BUNDLED_USQUE_FALLBACK_VER = "4.2.1"
+    internal const val BUNDLED_SINGBOX_FALLBACK_VER = "1.14.11"
+    internal const val BUNDLED_USQUE_FALLBACK_VER = "5.0.0"
+    private val USQUE_VERSION_REGEX = Regex("usque\\s+version:\\s*v?(\\d+(?:\\.\\d+)+)", RegexOption.IGNORE_CASE)
 
     @Volatile
     private var cachedSingboxVer: Pair<String, String>? = null
 
     fun binDir(context: Context): File =
         File(context.applicationContext.filesDir, "bin").apply { mkdirs() }
+
+    internal fun shouldPreferDynamicVersion(dynamicVer: String?, bundledVer: String): Boolean {
+        val cleanDyn = dynamicVer?.trim()?.trimStart('v', 'V').orEmpty()
+        if (cleanDyn.isEmpty()) return false
+        return UpdaterManager.isNewer(cleanDyn, bundledVer)
+    }
+
+    internal fun parseUsqueVersionOutput(output: String): String? =
+        USQUE_VERSION_REGEX.find(output)?.groupValues?.get(1)
 
     private fun isValidElfBinary(file: File): Boolean {
         if (!file.exists() || !file.isFile || file.length() < 65_536L) return false
@@ -61,28 +71,92 @@ object CoreBinaryManager {
     fun dynamicSingboxFile(context: Context): File = File(binDir(context), SINGBOX_BIN_NAME)
     fun dynamicUsqueFile(context: Context): File = File(binDir(context), USQUE_BIN_NAME)
 
-    fun isUsingDynamicSingbox(context: Context): Boolean = isValidElfBinary(dynamicSingboxFile(context))
-    fun isUsingDynamicUsque(context: Context): Boolean = isValidElfBinary(dynamicUsqueFile(context))
+    private fun safeProbeSingboxBinaryVersion(bin: File): String? {
+        return try {
+            chmodExecutable(bin)
+            val proc = ProcessBuilder(bin.absolutePath, "version")
+                .redirectErrorStream(true)
+                .start()
+            val out = proc.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            proc.waitFor()
+            val first = out.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: ""
+            Regex("(\\d+\\.\\d+(?:\\.\\d+)?)").find(first)?.groupValues?.get(1)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun safeProbeUsqueBinaryVersion(bin: File): String? {
+        return try {
+            chmodExecutable(bin)
+            val proc = ProcessBuilder(bin.absolutePath, "version")
+                .redirectErrorStream(true)
+                .start()
+            val out = proc.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            proc.waitFor()
+            parseUsqueVersionOutput(out)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun resolveActiveDynamicSingbox(context: Context): File? {
+        val dir = binDir(context)
+        val dyn = File(dir, SINGBOX_BIN_NAME)
+        if (!isValidElfBinary(dyn)) return null
+
+        val verFile = File(dir, ".singbox_version")
+        val fileVer = runCatching {
+            verFile.takeIf { it.isFile }?.readText(Charsets.UTF_8)?.trim()?.trimStart('v', 'V')
+        }.getOrNull().orEmpty()
+        val dynamicVer = fileVer.ifBlank { safeProbeSingboxBinaryVersion(dyn).orEmpty() }
+
+        if (!shouldPreferDynamicVersion(dynamicVer, BUNDLED_SINGBOX_FALLBACK_VER)) {
+            runCatching { dyn.delete() }
+            runCatching { File(dir, "$SINGBOX_BIN_NAME.bak").delete() }
+            runCatching { verFile.delete() }
+            invalidateVersionCache()
+            return null
+        }
+        chmodExecutable(dyn)
+        return dyn
+    }
+
+    private fun resolveActiveDynamicUsque(context: Context): File? {
+        val dir = binDir(context)
+        val dyn = File(dir, USQUE_BIN_NAME)
+        if (!isValidElfBinary(dyn)) return null
+
+        val verFile = File(dir, ".usque_version")
+        val fileVer = runCatching {
+            verFile.takeIf { it.isFile }?.readText(Charsets.UTF_8)?.trim()?.trimStart('v', 'V')
+        }.getOrNull().orEmpty()
+        val dynamicVer = fileVer.ifBlank { safeProbeUsqueBinaryVersion(dyn).orEmpty() }
+
+        if (!shouldPreferDynamicVersion(dynamicVer, BUNDLED_USQUE_FALLBACK_VER)) {
+            runCatching { dyn.delete() }
+            runCatching { File(dir, "$USQUE_BIN_NAME.bak").delete() }
+            runCatching { verFile.delete() }
+            return null
+        }
+        chmodExecutable(dyn)
+        return dyn
+    }
+
+    fun isUsingDynamicSingbox(context: Context): Boolean = resolveActiveDynamicSingbox(context) != null
+    fun isUsingDynamicUsque(context: Context): Boolean = resolveActiveDynamicUsque(context) != null
 
     fun resolveSingboxBinary(context: Context): File {
-        val dyn = dynamicSingboxFile(context)
-        if (isValidElfBinary(dyn)) {
-            chmodExecutable(dyn)
-            return dyn
-        }
+        resolveActiveDynamicSingbox(context)?.let { return it }
         val bundled = File(context.applicationContext.applicationInfo.nativeLibraryDir, "libsingbox.so")
-        bundled.setExecutable(true, false)
+        runCatching { bundled.setExecutable(true, false) }
         return bundled
     }
 
     fun resolveUsqueBinary(context: Context): File {
-        val dyn = dynamicUsqueFile(context)
-        if (isValidElfBinary(dyn)) {
-            chmodExecutable(dyn)
-            return dyn
-        }
+        resolveActiveDynamicUsque(context)?.let { return it }
         val bundled = File(context.applicationContext.applicationInfo.nativeLibraryDir, "libusque.so")
-        bundled.setExecutable(true, false)
+        runCatching { bundled.setExecutable(true, false) }
         return bundled
     }
 
@@ -91,34 +165,40 @@ object CoreBinaryManager {
     }
 
     fun probeSingboxVersion(context: Context): String {
-        val bin = resolveSingboxBinary(context)
+        val dyn = resolveActiveDynamicSingbox(context)
+        val bin = dyn ?: File(context.applicationContext.applicationInfo.nativeLibraryDir, "libsingbox.so").also {
+            runCatching { it.setExecutable(true, false) }
+        }
         val cacheKey = "${bin.absolutePath}:${bin.lastModified()}:${bin.length()}"
         cachedSingboxVer?.let { (k, v) -> if (k == cacheKey) return v }
 
-        val parsed = runCatching {
-            val proc = ProcessBuilder(bin.absolutePath, "version")
-                .redirectErrorStream(true)
-                .start()
-            val out = proc.inputStream.bufferedReader(Charsets.UTF_8).readText()
-            proc.waitFor()
-            val first = out.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: ""
-            Regex("(\\d+\\.\\d+(?:\\.\\d+)?)").find(first)?.groupValues?.get(1)
-        }.getOrNull()
-
+        val parsed = if (bin.exists() && bin.isFile) safeProbeSingboxBinaryVersion(bin) else null
         val ver = parsed?.takeIf { it.isNotBlank() }
-            ?: File(binDir(context), ".singbox_version").takeIf { it.exists() }?.readText()?.trim()?.trimStart('v', 'V')
+            ?: if (dyn != null) {
+                runCatching {
+                    File(binDir(context), ".singbox_version").takeIf { it.exists() }?.readText(Charsets.UTF_8)?.trim()?.trimStart('v', 'V')
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
             ?: BUNDLED_SINGBOX_FALLBACK_VER
         cachedSingboxVer = cacheKey to ver
         return ver
     }
 
     fun probeUsqueVersion(context: Context): String {
-        if (isUsingDynamicUsque(context)) {
+        val dyn = resolveActiveDynamicUsque(context)
+        if (dyn != null) {
             val vFile = File(binDir(context), ".usque_version")
-            if (vFile.exists()) {
-                val txt = runCatching { vFile.readText(Charsets.UTF_8).trim().trimStart('v', 'V') }.getOrDefault("")
-                if (txt.isNotBlank()) return txt
-            }
+            val fileVer = runCatching {
+                vFile.takeIf { it.exists() }?.readText(Charsets.UTF_8)?.trim()?.trimStart('v', 'V')
+            }.getOrNull().orEmpty()
+            if (fileVer.isNotBlank()) return fileVer
+            return safeProbeUsqueBinaryVersion(dyn) ?: BUNDLED_USQUE_FALLBACK_VER
+        }
+        val bundled = File(context.applicationContext.applicationInfo.nativeLibraryDir, "libusque.so")
+        if (bundled.exists() && bundled.isFile) {
+            safeProbeUsqueBinaryVersion(bundled)?.let { return it }
         }
         return BUNDLED_USQUE_FALLBACK_VER
     }
@@ -315,6 +395,8 @@ object CoreBinaryManager {
                 throw IOException("usque verification failed (exit=$exitCode).")
             }
 
+            val detectedVer = safeProbeUsqueBinaryVersion(tmpBin)
+                ?: versionTag.trimStart('v', 'V')
             val finalBin = dynamicUsqueFile(context)
             val backupBin = File(dir, "$USQUE_BIN_NAME.bak")
             if (finalBin.exists()) {
@@ -328,10 +410,9 @@ object CoreBinaryManager {
             chmodExecutable(finalBin)
             backupBin.delete()
 
-            val cleanVer = versionTag.trimStart('v', 'V')
-            File(dir, ".usque_version").writeText(cleanVer, Charsets.UTF_8)
-            AppRepository.addLog("UPDATER", "Installed dynamic usque v$cleanVer to ${finalBin.absolutePath}")
-            cleanVer
+            File(dir, ".usque_version").writeText(detectedVer, Charsets.UTF_8)
+            AppRepository.addLog("UPDATER", "Installed dynamic usque v$detectedVer to ${finalBin.absolutePath}")
+            detectedVer
         }
     }
 }

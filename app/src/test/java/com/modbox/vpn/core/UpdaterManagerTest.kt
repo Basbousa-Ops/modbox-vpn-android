@@ -89,16 +89,18 @@ class UpdaterManagerTest {
 
         val reconciled = UpdaterManager.reconcileSummaryWithInstalled(
             summary = stale,
-            coreCurrent = "1.14.9",
+            coreCurrent = "1.14.11",
             coreSource = "Bundled",
-            usqueCurrent = "4.2.1",
+            usqueCurrent = "5.0.0",
             usqueSource = "Bundled",
             tunnelCurrent = "2.21.0",
-            appVersionName = "1.3.0",
-            appVersionCode = 6,
-            rulesetFiles = listOf("geosite-category-porn.srs")
+            appVersionName = "1.3.12",
+            appVersionCode = 18,
+            rulesetFiles = listOf("geosite-youtube.srs")
         )
 
+        assertEquals("1.14.11", reconciled.coreCurrent)
+        assertEquals("5.0.0", reconciled.usqueCurrent)
         assertEquals("2.21.0", reconciled.tunnelCurrent)
         assertFalse(reconciled.tunnelUpdateAvailable)
         assertFalse(reconciled.appUpdateAvailable)
@@ -107,18 +109,26 @@ class UpdaterManagerTest {
         assertEquals(1, reconciled.rulesetsCount)
 
         // Still reports update when upstream is genuinely newer by semver or version_code
-        val genuinelyNewer = stale.copy(tunnelLatest = "2.22.0", appLatest = "1.3.0", appLatestVersionCode = 7)
+        val genuinelyNewer = stale.copy(
+            coreLatest = "1.14.12",
+            usqueLatest = "5.1.0",
+            tunnelLatest = "2.22.0",
+            appLatest = "1.3.12",
+            appLatestVersionCode = 19
+        )
         val reconciledNewer = UpdaterManager.reconcileSummaryWithInstalled(
             summary = genuinelyNewer,
-            coreCurrent = "1.14.9",
+            coreCurrent = "1.14.11",
             coreSource = "Bundled",
-            usqueCurrent = "4.2.1",
+            usqueCurrent = "5.0.0",
             usqueSource = "Bundled",
             tunnelCurrent = "2.21.0",
-            appVersionName = "1.3.0",
-            appVersionCode = 6
+            appVersionName = "1.3.12",
+            appVersionCode = 18
         )
         assertEquals("2.21.0", reconciledNewer.tunnelCurrent)
+        assertTrue(reconciledNewer.coreUpdateAvailable)
+        assertTrue(reconciledNewer.usqueUpdateAvailable)
         assertTrue(reconciledNewer.tunnelUpdateAvailable)
         assertTrue(reconciledNewer.appUpdateAvailable)
     }
@@ -345,6 +355,61 @@ class UpdaterManagerTest {
         assertEquals(apkSha, resolvedSums!!.sha256)
         assertEquals(6, resolvedSums.versionCode)
         assertTrue(resolvedSums.updateAvailable)
+    }
+
+    @Test
+    fun parseGitHubAppReleasePrioritizesManifestAndroidJson() {
+        val apkSha = "c".repeat(64)
+        val releaseJson = """
+            {
+              "tag_name": "v1.3.12",
+              "name": "ModBox VPN v1.3.12",
+              "body": "Synchronized release",
+              "assets": [
+                {
+                  "name": "manifest.json",
+                  "browser_download_url": "https://example.invalid/manifest.json"
+                },
+                {
+                  "name": "manifest-android.json",
+                  "browser_download_url": "https://example.invalid/manifest-android.json"
+                },
+                {
+                  "name": "ModBoxVPN-android-1.3.12.apk",
+                  "browser_download_url": "https://example.invalid/ModBoxVPN-android-1.3.12.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val fetchedUrls = mutableListOf<String>()
+        val parsed = UpdaterManager.parseGitHubAppRelease(
+            releaseJson = releaseJson,
+            currentVersionName = "1.3.11",
+            currentVersionCode = 17,
+            fetchText = { url ->
+                fetchedUrls.add(url)
+                when {
+                    url.endsWith("manifest-android.json") -> """
+                        {
+                          "platform": "android",
+                          "version": "1.3.12",
+                          "version_code": 18,
+                          "url": "https://example.invalid/ModBoxVPN-android-1.3.12.apk",
+                          "sha256": "$apkSha"
+                        }
+                    """.trimIndent()
+                    else -> """{"platform":"windows","version":"1.3.12","url":"https://example.invalid/win.zip"}"""
+                }
+            }
+        )
+
+        assertNotNull(parsed)
+        assertEquals(listOf("https://example.invalid/manifest-android.json"), fetchedUrls)
+        assertEquals("1.3.12", parsed!!.version)
+        assertEquals(18, parsed.versionCode)
+        assertEquals(apkSha, parsed.sha256)
+        assertTrue(parsed.updateAvailable)
     }
 
     @Test

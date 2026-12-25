@@ -38,8 +38,8 @@ android {
         // Target API 28 (compileSdk 35) so Android permits executing dynamically updated
         // sing-box & usque ARM64 binaries from private app storage without rebuilding the APK.
         targetSdk = 28
-        versionCode = 17
-        versionName = "1.3.11"
+        versionCode = 18
+        versionName = "1.3.12"
 
         buildConfigField("String", "LOG_INGEST_URL", quoteBuildConfigString(logIngestUrl))
         buildConfigField("String", "LOG_INGEST_KEY", quoteBuildConfigString(logIngestKey))
