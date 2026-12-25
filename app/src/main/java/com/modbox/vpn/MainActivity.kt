@@ -9,8 +9,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
@@ -82,6 +84,10 @@ class MainActivity : AppCompatActivity() {
     ) { /* optional notification permission */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
         AppRepository.init(applicationContext)
         requestNotificationPermissionIfNeeded()
@@ -175,6 +181,7 @@ class MainActivity : AppCompatActivity() {
             ModBoxTheme(themeKey = themeKey) {
                 Scaffold(
                     containerColor = ModBoxColors.Bg,
+                    contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
                         if (!isWide) {
@@ -230,11 +237,13 @@ class MainActivity : AppCompatActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
                             .background(ModBoxColors.Bg)
                     ) {
                         if (isWide) {
                             NavigationRail(
                                 containerColor = ModBoxColors.BgElevated,
+                                windowInsets = WindowInsets(0, 0, 0, 0),
                                 header = {
                                     Column(
                                         modifier = Modifier.padding(vertical = 12.dp),

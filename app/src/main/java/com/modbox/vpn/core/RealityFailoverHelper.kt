@@ -23,6 +23,7 @@ import java.net.URL
  *   session-scoped runtime stall watchdog.
  */
 object RealityFailoverHelper {
+    const val DEFAULT_FAILOVER_ENABLED = false
     const val DEFAULT_PRIMARY_PORT = 443
     const val DEFAULT_ALT_PORT = 2053
     const val DEFAULT_WATCHDOG_INTERVAL_MS = 15_000L
@@ -114,6 +115,7 @@ object RealityFailoverHelper {
     /**
      * Resolves an alternate-port fallback [ServerProfile] for a VLESS Reality profile on port 443.
      *
+     * - Returns `null` when [failoverEnabled] is false (default: disabled).
      * - Returns `null` for non-VLESS, non-Reality, or non-443 profiles.
      * - If [allProfiles] contains a sibling VLESS Reality profile with the same `server` and
      *   `uuid` on an alternate port (preferring [altPort]), uses that sibling's outbound JSON
@@ -124,8 +126,10 @@ object RealityFailoverHelper {
     fun resolveFallbackProfile(
         primary: ServerProfile,
         allProfiles: List<ServerProfile> = emptyList(),
-        altPort: Int = DEFAULT_ALT_PORT
+        altPort: Int = DEFAULT_ALT_PORT,
+        failoverEnabled: Boolean = DEFAULT_FAILOVER_ENABLED
     ): ServerProfile? {
+        if (!failoverEnabled) return null
         if (altPort <= 0 || altPort == DEFAULT_PRIMARY_PORT) return null
         val primaryOb = parseOutboundObject(primary.outboundJson) ?: return null
         if (!isVlessRealityOutbound(primaryOb)) return null

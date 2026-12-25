@@ -94,8 +94,8 @@ class UpdaterManagerTest {
             usqueCurrent = "5.0.0",
             usqueSource = "Bundled",
             tunnelCurrent = "2.21.0",
-            appVersionName = "1.3.12",
-            appVersionCode = 18,
+            appVersionName = "1.3.13",
+            appVersionCode = 19,
             rulesetFiles = listOf("geosite-youtube.srs")
         )
 
@@ -108,27 +108,30 @@ class UpdaterManagerTest {
         assertFalse(reconciled.usqueUpdateAvailable)
         assertEquals(1, reconciled.rulesetsCount)
 
-        // Still reports update when upstream is genuinely newer by semver or version_code
+        // In bundled-core mode (default on targetSdk 35), core hot-swap updates stay disabled
+        // while tunnel/app updates are still reported when genuinely newer.
         val genuinelyNewer = stale.copy(
             coreLatest = "1.14.12",
             usqueLatest = "5.1.0",
             tunnelLatest = "2.22.0",
-            appLatest = "1.3.12",
-            appLatestVersionCode = 19
+            appLatest = "1.3.13",
+            appLatestVersionCode = 20
         )
         val reconciledNewer = UpdaterManager.reconcileSummaryWithInstalled(
             summary = genuinelyNewer,
             coreCurrent = "1.14.11",
-            coreSource = "Bundled",
+            coreSource = "Dynamic",
             usqueCurrent = "5.0.0",
-            usqueSource = "Bundled",
+            usqueSource = "Dynamic",
             tunnelCurrent = "2.21.0",
-            appVersionName = "1.3.12",
-            appVersionCode = 18
+            appVersionName = "1.3.13",
+            appVersionCode = 19
         )
         assertEquals("2.21.0", reconciledNewer.tunnelCurrent)
-        assertTrue(reconciledNewer.coreUpdateAvailable)
-        assertTrue(reconciledNewer.usqueUpdateAvailable)
+        assertEquals("Bundled", reconciledNewer.coreSource)
+        assertEquals("Bundled", reconciledNewer.usqueSource)
+        assertFalse(reconciledNewer.coreUpdateAvailable)
+        assertFalse(reconciledNewer.usqueUpdateAvailable)
         assertTrue(reconciledNewer.tunnelUpdateAvailable)
         assertTrue(reconciledNewer.appUpdateAvailable)
     }

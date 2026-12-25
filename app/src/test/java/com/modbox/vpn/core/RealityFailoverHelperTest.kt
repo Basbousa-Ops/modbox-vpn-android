@@ -58,9 +58,21 @@ class RealityFailoverHelperTest {
     }
 
     @Test
+    fun resolveFallbackProfile_returnsNullByDefault_whenFailoverDisabled() {
+        assertFalse(RealityFailoverHelper.DEFAULT_FAILOVER_ENABLED)
+        val primary = realityProfile(port = 443)
+        assertNull(RealityFailoverHelper.resolveFallbackProfile(primary, listOf(primary)))
+        assertNull(RealityFailoverHelper.resolveFallbackProfile(primary))
+    }
+
+    @Test
     fun resolveFallbackProfile_clonesOutboundTo2053_whenNoSiblingExists() {
         val primary = realityProfile(port = 443)
-        val fallback = RealityFailoverHelper.resolveFallbackProfile(primary, listOf(primary))
+        val fallback = RealityFailoverHelper.resolveFallbackProfile(
+            primary,
+            listOf(primary),
+            failoverEnabled = true
+        )
 
         assertNotNull(fallback)
         assertEquals(primary.id, fallback!!.id)
@@ -79,7 +91,11 @@ class RealityFailoverHelperTest {
         val sibling = realityProfile(id = "p-2053", name = "ModBox Reality (Alt 2053)", port = 2053, sni = "alt.example.com")
         val unrelated = realityProfile(id = "p-other", port = 2053, uuid = "99999999-9999-9999-9999-999999999999")
 
-        val fallback = RealityFailoverHelper.resolveFallbackProfile(primary, listOf(primary, unrelated, sibling))
+        val fallback = RealityFailoverHelper.resolveFallbackProfile(
+            primary,
+            listOf(primary, unrelated, sibling),
+            failoverEnabled = true
+        )
 
         assertNotNull(fallback)
         assertEquals(primary.id, fallback!!.id)
@@ -92,7 +108,7 @@ class RealityFailoverHelperTest {
     @Test
     fun resolveFallbackProfile_returnsNullForNon443OrNonRealityOrNonVless() {
         val alreadyAlt = realityProfile(port = 2053)
-        assertNull(RealityFailoverHelper.resolveFallbackProfile(alreadyAlt))
+        assertNull(RealityFailoverHelper.resolveFallbackProfile(alreadyAlt, failoverEnabled = true))
         assertFalse(RealityFailoverHelper.isVlessRealityOnPrimaryPort(alreadyAlt))
 
         val vlessTlsOnly = ServerProfile(
@@ -103,7 +119,7 @@ class RealityFailoverHelperTest {
             port = 443,
             outboundJson = """{"type":"vless","server":"207.244.199.55","server_port":443,"uuid":"abc","tls":{"enabled":true}}"""
         )
-        assertNull(RealityFailoverHelper.resolveFallbackProfile(vlessTlsOnly))
+        assertNull(RealityFailoverHelper.resolveFallbackProfile(vlessTlsOnly, failoverEnabled = true))
         assertFalse(RealityFailoverHelper.isVlessRealityOnPrimaryPort(vlessTlsOnly))
 
         val trojanProfile = ServerProfile(
@@ -114,7 +130,7 @@ class RealityFailoverHelperTest {
             port = 443,
             outboundJson = """{"type":"trojan","server":"207.244.199.55","server_port":443,"password":"secret","tls":{"enabled":true}}"""
         )
-        assertNull(RealityFailoverHelper.resolveFallbackProfile(trojanProfile))
+        assertNull(RealityFailoverHelper.resolveFallbackProfile(trojanProfile, failoverEnabled = true))
         assertFalse(RealityFailoverHelper.isVlessRealityOnPrimaryPort(trojanProfile))
     }
 
@@ -133,7 +149,7 @@ class RealityFailoverHelperTest {
     @Test
     fun executeWithConnectFailover_switchesTo2053WhenPrimary443FailsProbe() = runTest {
         val primary = realityProfile(port = 443)
-        val fallback = RealityFailoverHelper.resolveFallbackProfile(primary)!!
+        val fallback = RealityFailoverHelper.resolveFallbackProfile(primary, failoverEnabled = true)!!
         val cleanedPorts = mutableListOf<Int>()
         var failoverLogged: Pair<Int, Int>? = null
 
@@ -157,7 +173,7 @@ class RealityFailoverHelperTest {
     @Test
     fun executeWithConnectFailover_cleansUpBothAttemptsWhenFallbackAlsoFails() = runTest {
         val primary = realityProfile(port = 443)
-        val fallback = RealityFailoverHelper.resolveFallbackProfile(primary)!!
+        val fallback = RealityFailoverHelper.resolveFallbackProfile(primary, failoverEnabled = true)!!
         val cleanedPorts = mutableListOf<Int>()
 
         val outcome = RealityFailoverHelper.executeWithConnectFailover(

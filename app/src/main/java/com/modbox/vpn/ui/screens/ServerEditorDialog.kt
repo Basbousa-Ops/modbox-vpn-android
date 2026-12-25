@@ -704,6 +704,8 @@ fun ServerEditorDialog(
     ) {
         Surface(
             modifier = Modifier
+                .systemBarsPadding()
+                .imePadding()
                 .fillMaxWidth(0.95f)
                 .fillMaxHeight(0.92f),
             shape = RoundedCornerShape(16.dp),

@@ -1,6 +1,7 @@
 package com.modbox.vpn.core
 
 import android.content.Context
+import android.os.Build
 import android.system.Os
 import com.modbox.vpn.data.AppRepository
 import kotlinx.coroutines.Dispatchers
@@ -15,12 +16,13 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
 
 /**
- * Resolves and dynamically hot-swaps native ARM64 binaries (`sing-box` and `usque`)
- * inside `${filesDir}/bin/` without rebuilding the APK.
+ * Resolves native ARM64 binaries (`sing-box` and `usque`).
  *
- * Because the app targets API 28 (compileSdk 35), Android permits executing verified
- * ELF binaries in private app storage just like Termux. If a dynamic binary is absent
- * or fails validation, resolution seamlessly falls back to bundled `jniLibs`.
+ * On Android `targetSdk >= 29` (API 29+), W^X SELinux forbids executing binaries from
+ * `filesDir/bin/`, so bundled `jniLibs` (`libsingbox.so` and `libusque.so` in
+ * `applicationInfo.nativeLibraryDir`) are always used and any legacy dynamic binaries are
+ * purged. On `targetSdk < 29`, verified dynamic ELF binaries in `${filesDir}/bin/` can
+ * override bundled binaries.
  */
 object CoreBinaryManager {
     private const val SINGBOX_BIN_NAME = "sing-box"
@@ -31,6 +33,46 @@ object CoreBinaryManager {
 
     @Volatile
     private var cachedSingboxVer: Pair<String, String>? = null
+
+    fun supportsDynamicCoreExecution(context: Context): Boolean =
+        supportsDynamicCoreExecution(context.applicationContext.applicationInfo.targetSdkVersion)
+
+    internal fun supportsDynamicCoreExecution(targetSdkVersion: Int): Boolean =
+        targetSdkVersion < Build.VERSION_CODES.Q
+
+    fun purgeLegacyDynamicBinaries(context: Context): Int {
+        val dir = File(context.applicationContext.filesDir, "bin")
+        if (!dir.exists() || !dir.isDirectory) return 0
+        val artifacts = listOf(
+            SINGBOX_BIN_NAME,
+            "$SINGBOX_BIN_NAME.bak",
+            "$SINGBOX_BIN_NAME.new",
+            ".singbox_version",
+            USQUE_BIN_NAME,
+            "$USQUE_BIN_NAME.bak",
+            "$USQUE_BIN_NAME.new",
+            ".usque_version"
+        )
+        var removedCount = 0
+        var removedSingbox = false
+        for (name in artifacts) {
+            val f = File(dir, name)
+            if (f.exists() && runCatching { f.delete() }.getOrDefault(false)) {
+                removedCount++
+                if (name.contains("singbox", ignoreCase = true) || name.startsWith(SINGBOX_BIN_NAME)) {
+                    removedSingbox = true
+                }
+            }
+        }
+        if (removedSingbox) {
+            invalidateVersionCache()
+        }
+        val remaining = dir.listFiles()
+        if (remaining != null && remaining.isEmpty()) {
+            runCatching { dir.delete() }
+        }
+        return removedCount
+    }
 
     fun binDir(context: Context): File =
         File(context.applicationContext.filesDir, "bin").apply { mkdirs() }
@@ -101,6 +143,10 @@ object CoreBinaryManager {
     }
 
     private fun resolveActiveDynamicSingbox(context: Context): File? {
+        if (!supportsDynamicCoreExecution(context)) {
+            purgeLegacyDynamicBinaries(context)
+            return null
+        }
         val dir = binDir(context)
         val dyn = File(dir, SINGBOX_BIN_NAME)
         if (!isValidElfBinary(dyn)) return null
@@ -123,6 +169,10 @@ object CoreBinaryManager {
     }
 
     private fun resolveActiveDynamicUsque(context: Context): File? {
+        if (!supportsDynamicCoreExecution(context)) {
+            purgeLegacyDynamicBinaries(context)
+            return null
+        }
         val dir = binDir(context)
         val dyn = File(dir, USQUE_BIN_NAME)
         if (!isValidElfBinary(dyn)) return null
@@ -294,6 +344,9 @@ object CoreBinaryManager {
         versionTag: String
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            if (!supportsDynamicCoreExecution(context)) {
+                throw IOException("Dynamic core execution is disabled on Android targetSdk >= 29; bundled cores are used.")
+            }
             val dir = binDir(context)
             val tmpBin = File(dir, "$SINGBOX_BIN_NAME.new")
             tmpBin.delete()
@@ -350,6 +403,9 @@ object CoreBinaryManager {
         versionTag: String
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            if (!supportsDynamicCoreExecution(context)) {
+                throw IOException("Dynamic core execution is disabled on Android targetSdk >= 29; bundled cores are used.")
+            }
             val dir = binDir(context)
             val tmpBin = File(dir, "$USQUE_BIN_NAME.new")
             tmpBin.delete()

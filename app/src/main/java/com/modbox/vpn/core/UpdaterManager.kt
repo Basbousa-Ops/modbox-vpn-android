@@ -274,7 +274,8 @@ object UpdaterManager {
         tunnelCurrent: String = TUNNEL_CURRENT,
         appVersionName: String = BuildConfig.VERSION_NAME,
         appVersionCode: Int = BuildConfig.VERSION_CODE,
-        rulesetFiles: List<String>? = null
+        rulesetFiles: List<String>? = null,
+        supportsDynamicCores: Boolean = false
     ): UpdateCheckSummary {
         @Suppress("USELESS_ELVIS")
         val coreLatest = (summary.coreLatest ?: "").trim()
@@ -303,12 +304,16 @@ object UpdaterManager {
         @Suppress("USELESS_ELVIS")
         val resolvedErrors = summary.errors ?: emptyList()
 
-        val coreAvail = coreLatest.isNotBlank() &&
+        val coreAvail = supportsDynamicCores &&
+            coreLatest.isNotBlank() &&
             isNewer(coreLatest, coreCurrent) &&
             coreDownloadUrl.isNotBlank()
-        val usqueAvail = usqueLatest.isNotBlank() &&
+        val usqueAvail = supportsDynamicCores &&
+            usqueLatest.isNotBlank() &&
             isNewer(usqueLatest, usqueCurrent) &&
             usqueDownloadUrl.isNotBlank()
+        val resolvedCoreSource = if (supportsDynamicCores) coreSource else "Bundled"
+        val resolvedUsqueSource = if (supportsDynamicCores) usqueSource else "Bundled"
         val tunnelAvail = tunnelLatest.isNotBlank() &&
             isNewer(tunnelLatest, tunnelCurrent)
         val appNewerBySemver = appLatest.isNotBlank() && isNewer(appLatest, appVersionName)
@@ -323,12 +328,12 @@ object UpdaterManager {
             coreReleaseUrl = coreReleaseUrl,
             coreDownloadUrl = coreDownloadUrl,
             coreAssetName = coreAssetName,
-            coreSource = coreSource,
+            coreSource = resolvedCoreSource,
             usqueCurrent = usqueCurrent,
             usqueLatest = usqueLatest,
             usqueUpdateAvailable = usqueAvail,
             usqueDownloadUrl = usqueDownloadUrl,
-            usqueSource = usqueSource,
+            usqueSource = resolvedUsqueSource,
             tunnelCurrent = tunnelCurrent,
             tunnelLatest = tunnelLatest,
             tunnelUpdateAvailable = tunnelAvail,
@@ -509,14 +514,15 @@ object UpdaterManager {
             parseSemver(AppRepository.vpnState.value.coreVersion)
                 .takeIf { it.isNotEmpty() }?.joinToString(".") ?: CoreBinaryManager.BUNDLED_SINGBOX_FALLBACK_VER
         }
-        val coreSource = if (context != null && CoreBinaryManager.isUsingDynamicSingbox(context)) "Dynamic" else "Bundled"
+        val dynamicCoreSupported = context != null && CoreBinaryManager.supportsDynamicCoreExecution(context)
+        val coreSource = if (dynamicCoreSupported && CoreBinaryManager.isUsingDynamicSingbox(context!!)) "Dynamic" else "Bundled"
 
         val usqueCurrent = if (context != null) {
             CoreBinaryManager.probeUsqueVersion(context)
         } else {
             CoreBinaryManager.BUNDLED_USQUE_FALLBACK_VER
         }
-        val usqueSource = if (context != null && CoreBinaryManager.isUsingDynamicUsque(context)) "Dynamic" else "Bundled"
+        val usqueSource = if (dynamicCoreSupported && CoreBinaryManager.isUsingDynamicUsque(context!!)) "Dynamic" else "Bundled"
 
         // 1. Check sing-box official Android ARM64 release
         var coreLatest = coreCurrent
@@ -633,14 +639,14 @@ object UpdaterManager {
             checkedAt = now,
             coreCurrent = coreCurrent,
             coreLatest = coreLatest,
-            coreUpdateAvailable = coreAvail && coreDownloadUrl.isNotBlank(),
+            coreUpdateAvailable = dynamicCoreSupported && coreAvail && coreDownloadUrl.isNotBlank(),
             coreReleaseUrl = coreUrl,
             coreDownloadUrl = coreDownloadUrl,
             coreAssetName = coreAssetName,
             coreSource = coreSource,
             usqueCurrent = usqueCurrent,
             usqueLatest = usqueLatest,
-            usqueUpdateAvailable = usqueAvail && usqueDownloadUrl.isNotBlank(),
+            usqueUpdateAvailable = dynamicCoreSupported && usqueAvail && usqueDownloadUrl.isNotBlank(),
             usqueDownloadUrl = usqueDownloadUrl,
             usqueSource = usqueSource,
             tunnelCurrent = TUNNEL_CURRENT,
@@ -669,6 +675,9 @@ object UpdaterManager {
 
     suspend fun updateSingboxCore(context: Context, force: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            if (!CoreBinaryManager.supportsDynamicCoreExecution(context)) {
+                return@runCatching "sing-box core is bundled in the APK (v${CoreBinaryManager.probeSingboxVersion(context)}). Update the app to upgrade the core."
+            }
             val cur = AppRepository.updateSummary.value
             val summary = if (cur.coreDownloadUrl.isBlank()) checkAll(context) else cur
             val dlUrl = summary.coreDownloadUrl
@@ -703,6 +712,9 @@ object UpdaterManager {
 
     suspend fun updateUsqueCore(context: Context, force: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            if (!CoreBinaryManager.supportsDynamicCoreExecution(context)) {
+                return@runCatching "usque WARP core is bundled in the APK (v${CoreBinaryManager.probeUsqueVersion(context)}). Update the app to upgrade the core."
+            }
             val cur = AppRepository.updateSummary.value
             val summary = if (cur.usqueDownloadUrl.isBlank()) checkAll(context) else cur
             val dlUrl = summary.usqueDownloadUrl

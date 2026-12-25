@@ -221,7 +221,6 @@ fun UpdatesScreen(
 
     val checkingLabel = stringResource(R.string.updates_checking)
     val downloadingLabel = stringResource(R.string.updates_downloading)
-    val updatingLabel = stringResource(R.string.updates_updating)
     val refreshingLabel = stringResource(R.string.updates_refreshing)
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -364,7 +363,7 @@ fun UpdatesScreen(
                 }
             }
 
-            // sing-box Core
+            // sing-box Core (Bundled)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = ModBoxColors.Card,
@@ -382,35 +381,20 @@ fun UpdatesScreen(
                     ) {
                         Text(stringResource(R.string.updates_core_title_fmt, summary.coreSource), fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = when {
-                                summary.coreLatest.isBlank() -> stringResource(R.string.updates_core_tap_fmt, summary.coreCurrent)
-                                summary.coreUpdateAvailable -> stringResource(R.string.updates_core_avail_fmt, summary.coreCurrent, summary.coreLatest)
-                                else -> stringResource(R.string.updates_uptodate_fmt, summary.coreCurrent)
-                            },
+                            text = stringResource(R.string.updates_core_tap_fmt, summary.coreCurrent),
                             fontSize = 12.sp,
-                            color = if (summary.coreUpdateAvailable) ModBoxColors.Green else ModBoxColors.TextMuted
+                            color = ModBoxColors.TextMuted
                         )
                     }
-                    Button(
-                        enabled = !busy,
-                        onClick = {
-                            busy = true
-                            busyLabel = updatingLabel
-                            scope.launch {
-                                val result = UpdaterManager.updateSingboxCore(context, force = false)
-                                busy = false
-                                onToast(result.getOrElse { it.message ?: "Update failed" })
-                                if (result.isSuccess && isConnected) onReconnect()
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = ModBoxColors.Bg)
-                    ) {
-                        Text(stringResource(R.string.updates_btn_update_core), fontWeight = FontWeight.SemiBold)
-                    }
+                    LtrText(
+                        text = "v${summary.coreCurrent}",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
-            // usque WARP Core
+            // usque WARP Core (Bundled)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = ModBoxColors.Card,
@@ -428,30 +412,16 @@ fun UpdatesScreen(
                     ) {
                         Text(stringResource(R.string.updates_usque_title_fmt, summary.usqueSource), fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = when {
-                                summary.usqueLatest.isBlank() -> stringResource(R.string.updates_usque_desc_fmt, summary.usqueCurrent)
-                                summary.usqueUpdateAvailable -> stringResource(R.string.updates_usque_avail_fmt, summary.usqueCurrent, summary.usqueLatest)
-                                else -> stringResource(R.string.updates_uptodate_fmt, summary.usqueCurrent)
-                            },
+                            text = stringResource(R.string.updates_usque_desc_fmt, summary.usqueCurrent),
                             fontSize = 12.sp,
-                            color = if (summary.usqueUpdateAvailable) ModBoxColors.Green else ModBoxColors.TextMuted
+                            color = ModBoxColors.TextMuted
                         )
                     }
-                    OutlinedButton(
-                        enabled = !busy,
-                        onClick = {
-                            busy = true
-                            busyLabel = updatingLabel
-                            scope.launch {
-                                val result = UpdaterManager.updateUsqueCore(context, force = false)
-                                busy = false
-                                onToast(result.getOrElse { it.message ?: "Update failed" })
-                                if (result.isSuccess && isConnected) onReconnect()
-                            }
-                        }
-                    ) {
-                        Text(stringResource(R.string.updates_btn_update_usque))
-                    }
+                    LtrText(
+                        text = "v${summary.usqueCurrent}",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 

@@ -25,13 +25,14 @@ class CoreBinaryManagerTest {
         override fun getApplicationInfo(): ApplicationInfo = testAppInfo
     }
 
-    private fun newFakeContext(filesDir: File, nativeLibDir: File): Context {
+    private fun newFakeContext(filesDir: File, nativeLibDir: File, targetSdkVersion: Int = 28): Context {
         val unsafeClass = Class.forName("sun.misc.Unsafe")
         val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
         val allocate = unsafeClass.getMethod("allocateInstance", Class::class.java)
 
         val appInfo = allocate.invoke(unsafe, ApplicationInfo::class.java) as ApplicationInfo
         appInfo.nativeLibraryDir = nativeLibDir.absolutePath
+        appInfo.targetSdkVersion = targetSdkVersion
 
         val ctx = allocate.invoke(unsafe, StubContext::class.java) as StubContext
         ctx.testFilesDir = filesDir
@@ -137,5 +138,30 @@ class CoreBinaryManagerTest {
         assertEquals(dynUq.absolutePath, CoreBinaryManager.resolveUsqueBinary(ctx).absolutePath)
         assertTrue(dynUq.exists())
         assertEquals("5.1.0", CoreBinaryManager.probeUsqueVersion(ctx))
+    }
+
+    @Test
+    fun targetSdk35AlwaysUsesBundledAndPurgesDynamicBinaries() {
+        val filesDir = tempFolder.newFolder("files_api35")
+        val nativeDir = tempFolder.newFolder("native_api35")
+        val ctx = newFakeContext(filesDir, nativeDir, targetSdkVersion = 35)
+        CoreBinaryManager.invalidateVersionCache()
+
+        val binDir = File(filesDir, "bin").apply { mkdirs() }
+        val dynSb = File(binDir, "sing-box").also { writeValidElfStub(it) }
+        File(binDir, ".singbox_version").writeText("1.15.0")
+        val dynUq = File(binDir, "usque").also { writeValidElfStub(it) }
+        File(binDir, ".usque_version").writeText("5.1.0")
+
+        assertFalse(CoreBinaryManager.supportsDynamicCoreExecution(ctx))
+        assertFalse(CoreBinaryManager.isUsingDynamicSingbox(ctx))
+        assertEquals(File(nativeDir, "libsingbox.so").absolutePath, CoreBinaryManager.resolveSingboxBinary(ctx).absolutePath)
+        assertFalse(dynSb.exists())
+        assertEquals("1.14.11", CoreBinaryManager.probeSingboxVersion(ctx))
+
+        assertFalse(CoreBinaryManager.isUsingDynamicUsque(ctx))
+        assertEquals(File(nativeDir, "libusque.so").absolutePath, CoreBinaryManager.resolveUsqueBinary(ctx).absolutePath)
+        assertFalse(dynUq.exists())
+        assertEquals("5.0.0", CoreBinaryManager.probeUsqueVersion(ctx))
     }
 }

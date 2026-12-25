@@ -35,11 +35,11 @@ android {
     defaultConfig {
         applicationId = "com.modbox.vpn"
         minSdk = 28
-        // Target API 28 (compileSdk 35) so Android permits executing dynamically updated
-        // sing-box & usque ARM64 binaries from private app storage without rebuilding the APK.
-        targetSdk = 28
-        versionCode = 18
-        versionName = "1.3.12"
+        // Target API 35 (compileSdk 35) with bundled jniLibs (useLegacyPackaging = true)
+        // so sing-box & usque ARM64 binaries execute natively from nativeLibraryDir.
+        targetSdk = 35
+        versionCode = 19
+        versionName = "1.3.13"
 
         buildConfigField("String", "LOG_INGEST_URL", quoteBuildConfigString(logIngestUrl))
         buildConfigField("String", "LOG_INGEST_KEY", quoteBuildConfigString(logIngestKey))
@@ -122,9 +122,6 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-    }
-    lint {
-        disable += "ExpiredTargetSdkVersion"
     }
     packaging {
         jniLibs {

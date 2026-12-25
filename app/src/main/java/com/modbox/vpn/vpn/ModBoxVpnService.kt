@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import com.google.gson.JsonParser
 import com.modbox.vpn.MainActivity
 import com.modbox.vpn.R
@@ -511,11 +512,16 @@ class ModBoxVpnService : VpnService() {
 
     private fun promoteForeground(text: String) {
         val notif = buildNotification(text)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIF_ID, notif)
-        }
+        ServiceCompat.startForeground(
+            this,
+            NOTIF_ID,
+            notif,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                0
+            }
+        )
     }
 
     private suspend fun startTunnel() = tunnelMutex.withLock {
@@ -760,7 +766,8 @@ class ModBoxVpnService : VpnService() {
             }
         }
 
-        val fallbackProfile = RealityFailoverHelper.resolveFallbackProfile(profile, allProfiles)
+        // Port 2053 failover is disabled (port 2053 retired from VPS).
+        val fallbackProfile: ServerProfile? = null
         val connectOutcome = RealityFailoverHelper.executeWithConnectFailover(
             primary = profile,
             fallback = fallbackProfile,
