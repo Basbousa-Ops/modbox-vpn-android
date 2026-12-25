@@ -29,7 +29,7 @@ keystore.properties
 hs_err_pid*
 replay_pid*
 .venv/
-data/
+/data/
 __pycache__/
 .pytest_cache/
 
