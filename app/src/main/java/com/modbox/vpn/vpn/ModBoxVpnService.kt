@@ -184,6 +184,39 @@ class ModBoxVpnService : VpnService() {
         val useTls = px.get("tls")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
         val pHost = px.get("host")?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.ifEmpty { profile.server } ?: profile.server
         val pPort = runCatching { px.get("port")?.asInt }.getOrNull()?.takeIf { it > 0 } ?: if (useTls) 443 else 80
+        val primarySni = px.get("sni")?.takeIf { it.isJsonPrimitive }?.asString?.trim() ?: ""
+
+        val hostEntries = mutableListOf<SshPayloadRelay.HostEntry>()
+        val hostsArr = px.get("hosts")?.takeIf { it.isJsonArray }?.asJsonArray
+        if (hostsArr != null) {
+            for (elem in hostsArr) {
+                when {
+                    elem.isJsonObject -> {
+                        val obj = elem.asJsonObject
+                        val eh = obj.get("host")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                        if (eh.isNotEmpty()) {
+                            val esni = obj.get("sni")?.takeIf { it.isJsonPrimitive }?.asString?.trim() ?: ""
+                            val eport = runCatching { obj.get("port")?.asInt }.getOrNull()?.takeIf { it in 1..65535 } ?: 0
+                            hostEntries.add(SshPayloadRelay.HostEntry(host = eh, sni = esni, port = eport))
+                        }
+                    }
+                    elem.isJsonPrimitive -> {
+                        val raw = elem.asString.trim()
+                        if (raw.isNotEmpty()) {
+                            hostEntries.add(SshPayloadRelay.HostEntry(host = raw, sni = primarySni, port = 0))
+                        }
+                    }
+                }
+            }
+        }
+        val hostDailyMb = runCatching { px.get("host_daily_mb")?.asDouble }.getOrNull()
+            ?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+        val strictDailyQuota = if (px.has("strict_daily_quota") && px.get("strict_daily_quota").isJsonPrimitive) {
+            runCatching { px.get("strict_daily_quota").asBoolean }.getOrDefault(hostDailyMb > 0.0)
+        } else {
+            hostDailyMb > 0.0
+        }
+
         val relay = SshPayloadRelay(
             proxyHost = pHost,
             proxyPort = pPort,
@@ -191,11 +224,16 @@ class ModBoxVpnService : VpnService() {
             targetPort = profile.port,
             payload = px.get("payload")?.takeIf { it.isJsonPrimitive }?.asString ?: "",
             useTls = useTls,
-            sni = px.get("sni")?.takeIf { it.isJsonPrimitive }?.asString ?: "",
+            sni = primarySni,
             allowInsecure = px.get("allow_insecure")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: true,
             onLog = { msg ->
                 AppRepository.addLog("VPN", if (labelPrefix.isEmpty()) msg else "[$labelPrefix] $msg")
-            }
+            },
+            hosts = hostEntries,
+            hostDailyMb = hostDailyMb,
+            strictDailyQuota = strictDailyQuota,
+            quotaFile = File(filesDir, "ssh_host_quota.json"),
+            profileId = profile.id
         )
         val port = relay.start()
         return relay to port

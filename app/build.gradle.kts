@@ -38,8 +38,8 @@ android {
         // Target API 35 (compileSdk 35) with bundled jniLibs (useLegacyPackaging = true)
         // so sing-box & usque ARM64 binaries execute natively from nativeLibraryDir.
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.3.13"
+        versionCode = 20
+        versionName = "1.3.14"
 
         buildConfigField("String", "LOG_INGEST_URL", quoteBuildConfigString(logIngestUrl))
         buildConfigField("String", "LOG_INGEST_KEY", quoteBuildConfigString(logIngestKey))

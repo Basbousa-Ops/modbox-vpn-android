@@ -177,15 +177,19 @@
     <string name="editor_section_ssh_proxy">SSH Proxy &amp; Payload Tunnel</string>
     <string name="editor_proxy_mode">Proxy / Tunnel Mode</string>
     <string name="editor_proxy_host">Proxy / CDN / SNI Host</string>
+    <string name="editor_proxy_host_multi_hint">Comma-separated for rotation, e.g. www.speedtest.net,www.nagwa.com</string>
     <string name="editor_proxy_user">Proxy User</string>
     <string name="editor_proxy_pass">Proxy Pass</string>
     <string name="editor_http_path">HTTP Path (Optional)</string>
     <string name="editor_connect_headers">CONNECT Headers (Key: Value per line)</string>
     <string name="editor_enable_tls_wrap">Enable SSL / TLS Wrapping</string>
     <string name="editor_tls_sni_example">TLS SNI (e.g. example.com)</string>
+    <string name="editor_proxy_sni_label">SNI / Host(s) (comma-separated, e.g. sni1,sni2)</string>
     <string name="editor_allow_insecure_sni">Allow Insecure TLS (Spoofed SNI / Self-Signed)</string>
     <string name="editor_utls_fp">uTLS Fingerprint</string>
     <string name="editor_http_payload_template">HTTP Payload Template (Blank = raw SSL/TLS)</string>
+    <string name="editor_proxy_daily_mb">Daily Quota / Host (MB, 0 = unlimited)</string>
+    <string name="editor_proxy_strict_quota">Stop When All Hosts Reach Daily Quota (Protect Main Bundle)</string>
     <string name="editor_section_transport">Transport Layer</string>
     <string name="editor_host_header">Host Header</string>
     <string name="editor_path">Path</string>

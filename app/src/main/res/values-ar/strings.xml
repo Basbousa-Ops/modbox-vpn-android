@@ -177,15 +177,19 @@
     <string name="editor_section_ssh_proxy">بروكسي SSH ونفق Payload</string>
     <string name="editor_proxy_mode">وضع البروكسي / النفق</string>
     <string name="editor_proxy_host">مضيف البروكسي / CDN / SNI</string>
+    <string name="editor_proxy_host_multi_hint">افصل بفاصلة للتبديل التلقائي، مثال: www.speedtest.net,www.nagwa.com</string>
     <string name="editor_proxy_user">مستخدم البروكسي</string>
     <string name="editor_proxy_pass">كلمة مرور البروكسي</string>
     <string name="editor_http_path">مسار HTTP (اختياري)</string>
     <string name="editor_connect_headers">ترويسات CONNECT (مفتاح: قيمة لكل سطر)</string>
     <string name="editor_enable_tls_wrap">تفعيل تغليف SSL / TLS</string>
     <string name="editor_tls_sni_example">TLS SNI (مثال example.com)</string>
+    <string name="editor_proxy_sni_label">SNI / المضيفون (مفصولة بفاصلة، مثال sni1,sni2)</string>
     <string name="editor_allow_insecure_sni">السماح بـ TLS غير آمن (SNI مزيف / موقّع ذاتيًا)</string>
     <string name="editor_utls_fp">بصمة uTLS</string>
     <string name="editor_http_payload_template">قالب HTTP Payload (فارغ = SSL/TLS خام)</string>
+    <string name="editor_proxy_daily_mb">الحصة اليومية لكل مضيف (MB، 0 = غير محدود)</string>
+    <string name="editor_proxy_strict_quota">الإيقاف عند استنفاد جميع المضيفين (حماية الباقة الأساسية)</string>
     <string name="editor_section_transport">طبقة النقل</string>
     <string name="editor_host_header">ترويسة Host</string>
     <string name="editor_path">المسار (Path)</string>

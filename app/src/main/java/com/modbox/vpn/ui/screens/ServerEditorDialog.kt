@@ -42,6 +42,45 @@ private val GUI_PROTOS = listOf("vless", "vmess", "trojan", "shadowsocks", "hyst
 private val UTLS_FINGERPRINTS = listOf("", "edge", "firefox", "safari", "ios", "chrome", "qq", "360", "android", "random", "randomized")
 private val TRANSPORTS = listOf("tcp", "ws", "grpc", "http", "httpupgrade", "quic")
 
+private data class ParsedProxyHostSpec(val host: String, val port: Int?)
+
+private fun parseProxyHostSpec(raw: String): ParsedProxyHostSpec? {
+    val s = raw.trim()
+    if (s.isEmpty()) return null
+    if (s.startsWith("[")) {
+        val close = s.indexOf(']')
+        if (close <= 1) return null
+        val h = s.substring(1, close).trim()
+        if (h.isEmpty()) return null
+        val rest = s.substring(close + 1).trim()
+        val port = if (rest.startsWith(":")) {
+            val portPart = rest.substring(1).trim()
+            if (portPart.isNotEmpty() && portPart.all { it.isDigit() }) {
+                portPart.toIntOrNull() ?: -1
+            } else -1
+        } else null
+        return ParsedProxyHostSpec(h, port)
+    }
+    val firstColon = s.indexOf(':')
+    val lastColon = s.lastIndexOf(':')
+    if (firstColon > 0 && firstColon == lastColon) {
+        val portPart = s.substring(lastColon + 1).trim()
+        if (portPart.isNotEmpty() && portPart.all { it.isDigit() }) {
+            val portNum = portPart.toIntOrNull() ?: -1
+            val h = s.substring(0, lastColon).trim()
+            if (h.isEmpty()) return null
+            return ParsedProxyHostSpec(h, portNum)
+        }
+    }
+    return ParsedProxyHostSpec(s, null)
+}
+
+private fun formatDailyMb(value: Double): String {
+    if (!value.isFinite() || value <= 0.0) return ""
+    val asLong = value.toLong()
+    return if (value == asLong.toDouble()) asLong.toString() else value.toString()
+}
+
 @Composable
 fun ServerEditorDialog(
     initialProfile: ServerProfile?,
@@ -139,6 +178,8 @@ fun ServerEditorDialog(
     var sshProxySni by remember { mutableStateOf("") }
     var sshProxyFp by remember { mutableStateOf("edge") }
     var sshProxyPayload by remember { mutableStateOf("") }
+    var sshProxyDailyMb by remember { mutableStateOf("") }
+    var sshProxyStrictQuota by remember { mutableStateOf(false) }
 
     // Transport
     var network by remember { mutableStateOf("tcp") }
@@ -260,13 +301,64 @@ fun ServerEditorDialog(
             val px = ob.getAsJsonObject("_proxy")
             val pm = px?.get("mode")?.asString?.lowercase() ?: "none"
             sshProxyMode = pm
-            sshProxyHost = px?.get("host")?.asString ?: ""
             sshProxyTls = px?.get("tls")?.asBoolean == true
-            sshProxyPort = (px?.get("port")?.asInt ?: when {
+            val resolvedPort = px?.get("port")?.asInt ?: when {
                 pm == "socks" -> 1080
                 sshProxyTls -> 443
+                pm == "payload" -> 80
                 else -> 8080
-            }).toString()
+            }
+            sshProxyPort = resolvedPort.toString()
+            val hostsArr = px?.getAsJsonArray("hosts")?.takeIf { it.size() > 0 }
+            if (hostsArr != null) {
+                val loadedHosts = mutableListOf<String>()
+                val loadedSnis = mutableListOf<String>()
+                for (el in hostsArr) {
+                    when {
+                        el.isJsonObject -> {
+                            val obj = el.asJsonObject
+                            val h = obj.get("host")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                            if (h.isNotEmpty()) {
+                                val ep = obj.get("port")?.takeIf { it.isJsonPrimitive }?.let {
+                                    runCatching { it.asInt }.getOrNull()
+                                }
+                                val hostSpec = if (ep != null && ep in 1..65535 && ep != resolvedPort) {
+                                    if (h.contains(":") && !h.startsWith("[")) "[$h]:$ep" else "$h:$ep"
+                                } else {
+                                    h
+                                }
+                                loadedHosts.add(hostSpec)
+                                loadedSnis.add(obj.get("sni")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty())
+                            }
+                        }
+                        el.isJsonPrimitive -> {
+                            val parsed = parseProxyHostSpec(el.asString)
+                            if (parsed != null) {
+                                val ep = parsed.port
+                                val hostSpec = if (ep != null && ep in 1..65535 && ep != resolvedPort) {
+                                    if (parsed.host.contains(":") && !parsed.host.startsWith("[")) "[${parsed.host}]:$ep"
+                                    else "${parsed.host}:$ep"
+                                } else {
+                                    parsed.host
+                                }
+                                loadedHosts.add(hostSpec)
+                                loadedSnis.add("")
+                            }
+                        }
+                    }
+                }
+                sshProxyHost = if (loadedHosts.isNotEmpty()) loadedHosts.joinToString(",") else (px.get("host")?.asString ?: "")
+                val topSni = px.get("sni")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                sshProxySni = when {
+                    loadedSnis.isEmpty() -> topSni
+                    loadedSnis.all { it.isEmpty() } -> topSni
+                    loadedSnis.toSet().size == 1 -> loadedSnis[0]
+                    else -> loadedSnis.joinToString(",")
+                }
+            } else {
+                sshProxyHost = px?.get("host")?.asString ?: ""
+                sshProxySni = px?.get("sni")?.asString ?: ""
+            }
             sshProxySocksVer = px?.get("version")?.asString ?: "5"
             sshProxyUser = px?.get("username")?.asString ?: ""
             sshProxyPass = px?.get("password")?.asString ?: ""
@@ -274,9 +366,17 @@ fun ServerEditorDialog(
             val hdrObj = px?.getAsJsonObject("headers")
             sshProxyHeaders = hdrObj?.entrySet()?.joinToString("\n") { (k, v) -> "$k: ${v.asString}" } ?: ""
             sshProxyInsecure = if (px?.has("allow_insecure") == true) px.get("allow_insecure").asBoolean else true
-            sshProxySni = px?.get("sni")?.asString ?: ""
             sshProxyFp = px?.get("fingerprint")?.asString ?: "edge"
             sshProxyPayload = px?.get("payload")?.asString ?: ""
+            val dailyMb = px?.get("host_daily_mb")?.takeIf { it.isJsonPrimitive }
+                ?.let { runCatching { it.asDouble }.getOrNull() }
+                ?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+            sshProxyDailyMb = formatDailyMb(dailyMb)
+            sshProxyStrictQuota = if (px?.has("strict_daily_quota") == true) {
+                runCatching { px.get("strict_daily_quota").asBoolean }.getOrDefault(dailyMb > 0.0)
+            } else {
+                dailyMb > 0.0
+            }
         }
 
         val tr = ob.getAsJsonObject("transport")
@@ -506,10 +606,38 @@ fun ServerEditorDialog(
                 if (sshClientVer.isNotBlank()) ob.addProperty("client_version", sshClientVer.trim())
 
                 if (sshProxyMode != "none") {
-                    val ph = sshProxyHost.trim()
-                    val pp = sshProxyPort.toIntOrNull() ?: if (sshProxyMode == "socks") 1080 else if (sshProxyTls) 443 else 8080
-                    if (validateStrict && ph.isEmpty()) { onToast("SSH proxy host is required"); return null }
+                    val hostSegments = sshProxyHost.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    val parsedEntries = hostSegments.mapNotNull { parseProxyHostSpec(it) }
+                    if (validateStrict && parsedEntries.isEmpty()) { onToast("SSH proxy host is required"); return null }
+                    if (validateStrict && parsedEntries.any { it.port != null && it.port !in 1..65535 }) {
+                        onToast("SSH proxy port must be 1..65535"); return null
+                    }
+                    val explicitPort = sshProxyPort.trim().toIntOrNull()
+                    if (validateStrict && sshProxyPort.isNotBlank() && (explicitPort == null || explicitPort !in 1..65535)) {
+                        onToast("SSH proxy port must be 1..65535"); return null
+                    }
+                    val firstEntryPort = parsedEntries.firstOrNull()?.port?.takeIf { it in 1..65535 }
+                    val pp = explicitPort ?: firstEntryPort ?: when {
+                        sshProxyMode == "socks" -> 1080
+                        sshProxyTls -> 443
+                        sshProxyMode == "payload" -> 80
+                        else -> 8080
+                    }
                     if (validateStrict && pp !in 1..65535) { onToast("SSH proxy port must be 1..65535"); return null }
+                    val ph = parsedEntries.firstOrNull()?.host ?: sshProxyHost.trim()
+
+                    val rawSniTrimmed = sshProxySni.trim()
+                    val rawSnis = if (rawSniTrimmed.isEmpty()) emptyList() else sshProxySni.split(",").map { it.trim() }
+                    val pairedSnis = when {
+                        parsedEntries.isEmpty() -> emptyList()
+                        rawSnis.isEmpty() -> List(parsedEntries.size) { "" }
+                        rawSnis.size == 1 -> List(parsedEntries.size) { rawSnis[0] }
+                        else -> List(parsedEntries.size) { i -> rawSnis.getOrElse(i) { "" } }
+                    }
+                    val primarySni = pairedSnis.firstOrNull { it.isNotEmpty() } ?: rawSniTrimmed
+                    val dailyMb = sshProxyDailyMb.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                    val strictQuota = if (dailyMb > 0.0) sshProxyStrictQuota else false
+
                     val pCfg = JsonObject().apply {
                         addProperty("mode", sshProxyMode)
                         addProperty("host", ph)
@@ -528,12 +656,32 @@ fun ServerEditorDialog(
                         }
                         if (sshProxyMode in setOf("http", "payload") && sshProxyTls) {
                             addProperty("tls", true)
-                            if (sshProxySni.isNotBlank()) addProperty("sni", sshProxySni.trim())
+                            if (primarySni.isNotEmpty()) addProperty("sni", primarySni)
                             if (sshProxyFp.isNotBlank()) addProperty("fingerprint", sshProxyFp.trim())
                             addProperty("allow_insecure", sshProxyInsecure)
+                        } else if (sshProxyMode == "payload" && primarySni.isNotEmpty()) {
+                            addProperty("sni", primarySni)
                         }
                         if (sshProxyMode == "payload") {
                             addProperty("payload", sshProxyPayload)
+                            if (parsedEntries.size > 1 || dailyMb > 0.0) {
+                                val hostsArray = JsonArray()
+                                parsedEntries.forEachIndexed { idx, entry ->
+                                    hostsArray.add(JsonObject().apply {
+                                        addProperty("host", entry.host)
+                                        addProperty("sni", pairedSnis.getOrElse(idx) { "" })
+                                        val ep = entry.port
+                                        if (ep != null && ep in 1..65535 && ep != pp) {
+                                            addProperty("port", ep)
+                                        }
+                                    })
+                                }
+                                add("hosts", hostsArray)
+                            }
+                            if (dailyMb > 0.0) {
+                                addProperty("host_daily_mb", dailyMb)
+                                addProperty("strict_daily_quota", strictQuota)
+                            }
                         }
                     }
                     ob.add("_proxy", pCfg)
@@ -1025,7 +1173,16 @@ fun ServerEditorDialog(
                                 if (sshProxyMode != "none") {
                                     LtrBox {
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedTextField(value = sshProxyHost, onValueChange = { sshProxyHost = it }, label = { Text(stringResource(R.string.editor_proxy_host)) }, singleLine = true, modifier = Modifier.weight(1.7f))
+                                            OutlinedTextField(
+                                                value = sshProxyHost,
+                                                onValueChange = { sshProxyHost = it },
+                                                label = { Text(stringResource(R.string.editor_proxy_host)) },
+                                                supportingText = if (sshProxyMode == "payload") {
+                                                    { Text(stringResource(R.string.editor_proxy_host_multi_hint), fontSize = 11.sp) }
+                                                } else null,
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1.7f)
+                                            )
                                             OutlinedTextField(value = sshProxyPort, onValueChange = { sshProxyPort = it.filter { c -> c.isDigit() } }, label = { Text(stringResource(R.string.editor_port)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(0.8f))
                                         }
                                     }
@@ -1053,8 +1210,25 @@ fun ServerEditorDialog(
                                             if (checked && (cp == 80 || cp == 8080 || cp == 0)) sshProxyPort = "443"
                                             else if (!checked && cp == 443) sshProxyPort = if (sshProxyMode == "payload") "80" else "8080"
                                         }
+                                        if (sshProxyMode == "payload" || sshProxyTls) {
+                                            LtrBox {
+                                                OutlinedTextField(
+                                                    value = sshProxySni,
+                                                    onValueChange = { sshProxySni = it },
+                                                    label = {
+                                                        Text(
+                                                            stringResource(
+                                                                if (sshProxyMode == "payload") R.string.editor_proxy_sni_label
+                                                                else R.string.editor_tls_sni_example
+                                                            )
+                                                        )
+                                                    },
+                                                    singleLine = true,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                        }
                                         if (sshProxyTls) {
-                                            OutlinedTextField(value = sshProxySni, onValueChange = { sshProxySni = it }, label = { Text(stringResource(R.string.editor_tls_sni_example)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                             EditorCheck(stringResource(R.string.editor_allow_insecure_sni), sshProxyInsecure) { sshProxyInsecure = it }
                                             if (sshProxyMode == "http") {
                                                 Text(stringResource(R.string.editor_utls_fp), fontSize = 12.sp, color = ModBoxColors.TextMuted)
@@ -1086,6 +1260,44 @@ fun ServerEditorDialog(
                                                 sshProxyPayload = "GET / [protocol][crlf]Host: [sni][crlf][crlf][delay_split]CONNECT [host_port] [protocol][crlf][crlf]"
                                             }, label = { Text("Split") })
                                             AssistChip(onClick = { sshProxyPayload = "" }, label = { Text(stringResource(R.string.action_clear)) })
+                                        }
+                                        LtrBox {
+                                            OutlinedTextField(
+                                                value = sshProxyDailyMb,
+                                                onValueChange = { raw ->
+                                                    val filtered = buildString {
+                                                        var seenDot = false
+                                                        for (ch in raw) {
+                                                            if (ch.isDigit()) append(ch)
+                                                            else if (ch == '.' && !seenDot) {
+                                                                seenDot = true
+                                                                append(ch)
+                                                            }
+                                                        }
+                                                    }
+                                                    val oldPositive = (sshProxyDailyMb.trim().toDoubleOrNull() ?: 0.0) > 0.0
+                                                    val newPositive = (filtered.trim().toDoubleOrNull() ?: 0.0) > 0.0
+                                                    sshProxyDailyMb = filtered
+                                                    if (!oldPositive && newPositive) {
+                                                        sshProxyStrictQuota = true
+                                                    } else if (!newPositive) {
+                                                        sshProxyStrictQuota = false
+                                                    }
+                                                },
+                                                label = { Text(stringResource(R.string.editor_proxy_daily_mb)) },
+                                                placeholder = { Text("0") },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        val dailyQuotaActive = (sshProxyDailyMb.trim().toDoubleOrNull() ?: 0.0) > 0.0
+                                        if (dailyQuotaActive) {
+                                            EditorCheck(
+                                                label = stringResource(R.string.editor_proxy_strict_quota),
+                                                checked = sshProxyStrictQuota,
+                                                onChange = { sshProxyStrictQuota = it }
+                                            )
                                         }
                                     }
                                 }

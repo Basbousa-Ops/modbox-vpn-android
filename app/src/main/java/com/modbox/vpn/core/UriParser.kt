@@ -6,12 +6,14 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.modbox.vpn.model.ServerProfile
+import java.math.BigDecimal
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
+import java.net.URLEncoder
 
 object UriParser {
     private val gson = Gson()
@@ -30,6 +32,41 @@ object UriParser {
         } catch (_: Exception) {
             s
         }
+    }
+
+    private fun urlEncode(s: String): String {
+        return try {
+            URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+        } catch (_: Exception) {
+            s
+        }
+    }
+
+    private fun parseHostPortSpec(rawSpec: String): Pair<String, Int?> {
+        val s = rawSpec.trim()
+        if (s.isEmpty()) return "" to null
+        if (s.startsWith("[")) {
+            val closeIdx = s.indexOf(']')
+            if (closeIdx > 1) {
+                val h = s.substring(1, closeIdx).trim()
+                val rest = s.substring(closeIdx + 1).trim()
+                if (rest.startsWith(":")) {
+                    val p = rest.substring(1).trim().toIntOrNull()?.takeIf { it in 1..65535 }
+                    return h to p
+                }
+                return h to null
+            }
+        }
+        val colonCount = s.count { it == ':' }
+        if (colonCount == 1) {
+            val idx = s.indexOf(':')
+            val h = s.substring(0, idx).trim()
+            val portStr = s.substring(idx + 1).trim()
+            val p = portStr.toIntOrNull()?.takeIf { it in 1..65535 }
+            if (p != null) return h to p
+            if (portStr.isNotEmpty() && portStr.all { it.isDigit() }) return h to null
+        }
+        return s to null
     }
 
     private fun parseQuery(query: String?): Map<String, String> {
@@ -607,34 +644,99 @@ object UriParser {
                     ob.add("_proxy", pCfg)
                 }
             }
-        } else if (proxyMode in setOf("http", "socks", "payload") || payloadStr.isNotEmpty() || boolParam(params["tls"])) {
+        } else if (proxyMode != "none" && (
+                proxyMode in setOf("http", "socks", "payload") ||
+                    payloadStr.isNotEmpty() ||
+                    boolParam(params["tls"]) ||
+                    boolParam(params["ssl"]) ||
+                    !params["proxyHost"].isNullOrBlank() ||
+                    !params["proxy_host"].isNullOrBlank()
+                )
+        ) {
             if (proxyMode.isEmpty()) proxyMode = "payload"
             val useTls = boolParam(params["tls"] ?: params["ssl"])
-            val pHost = (params["proxyHost"] ?: params["proxy_host"] ?: host).trim()
+            val rawProxyHost = (params["proxyHost"] ?: params["proxy_host"] ?: "").trim()
+            val parsedEntries = if (rawProxyHost.isNotEmpty()) {
+                rawProxyHost.split(",")
+                    .map { parseHostPortSpec(it) }
+                    .filter { it.first.isNotEmpty() }
+            } else {
+                emptyList()
+            }
+            val entries = if (parsedEntries.isNotEmpty()) parsedEntries else listOf(host to null)
+            val explicitProxyPort = (params["proxyPort"] ?: params["proxy_port"])
+                ?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 }
             val defaultPPort = when {
                 proxyMode == "socks" -> 1080
                 useTls -> 443
                 else -> 8080
             }
-            val pPort = (params["proxyPort"] ?: params["proxy_port"])?.toIntOrNull() ?: defaultPPort
+            val pPort = explicitProxyPort ?: entries[0].second ?: defaultPPort
+
+            val rawSni = (params["sni"] ?: "").trim()
+            val sniParts = if (rawSni.isEmpty()) emptyList() else rawSni.split(",").map { it.trim() }
+            val pairedSnis = entries.indices.map { i ->
+                when {
+                    sniParts.isEmpty() -> ""
+                    sniParts.size == 1 -> sniParts[0]
+                    i < sniParts.size -> sniParts[i]
+                    else -> ""
+                }
+            }
+            val primarySni = pairedSnis.firstOrNull { it.isNotEmpty() } ?: ""
+
+            val rawDailyMb = (params["hostDailyMb"] ?: params["host_daily_mb"])?.trim()
+            val dailyMb = rawDailyMb?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+            val rawStrict = params["strictQuota"]?.takeIf { it.isNotBlank() }
+                ?: params["strict_quota"]?.takeIf { it.isNotBlank() }
+                ?: params["strict_daily_quota"]?.takeIf { it.isNotBlank() }
+            val strictQuota = if (rawStrict != null) boolParam(rawStrict) else (dailyMb > 0.0)
+
             val pCfg = JsonObject().apply {
                 addProperty("mode", proxyMode)
-                addProperty("host", pHost)
+                addProperty("host", entries[0].first)
                 addProperty("port", pPort)
                 (params["proxyUser"] ?: params["proxy_user"])?.takeIf { it.isNotBlank() }?.let { addProperty("username", it) }
                 (params["proxyPass"] ?: params["proxy_pass"])?.takeIf { it.isNotEmpty() }?.let { addProperty("password", it) }
                 if (proxyMode == "socks") addProperty("version", params["socksVersion"] ?: "5")
                 if (proxyMode == "http" || proxyMode == "payload") {
                     if (useTls) addProperty("tls", true)
-                    params["sni"]?.takeIf { it.isNotBlank() }?.let { addProperty("sni", it) }
+                    if (primarySni.isNotEmpty()) addProperty("sni", primarySni)
                     (params["fp"] ?: params["fingerprint"])?.takeIf { it.isNotBlank() }?.let { addProperty("fingerprint", it) }
-                    if (boolParam(params["allowInsecure"] ?: params["insecure"])) addProperty("allow_insecure", true)
+                    val rawAllowInsecure = params["allowInsecure"]?.takeIf { it.isNotBlank() }
+                        ?: params["insecure"]?.takeIf { it.isNotBlank() }
+                    if (rawAllowInsecure != null) {
+                        addProperty("allow_insecure", boolParam(rawAllowInsecure))
+                    }
                     params["host"]?.takeIf { it.isNotBlank() }?.let { h ->
                         add("headers", JsonObject().apply { addProperty("Host", h) })
                     }
                     params["path"]?.takeIf { it.isNotBlank() }?.let { addProperty("path", it) }
                 }
                 if (proxyMode == "payload" && payloadStr.isNotEmpty()) addProperty("payload", payloadStr)
+
+                val hasSinglePortOverride = entries.isNotEmpty() && entries[0].second != null && entries[0].second != pPort
+                if (entries.size > 1 || dailyMb > 0.0 || hasSinglePortOverride) {
+                    val hostsArr = JsonArray()
+                    for (i in entries.indices) {
+                        val (eh, ep) = entries[i]
+                        val esni = pairedSnis[i]
+                        hostsArr.add(JsonObject().apply {
+                            addProperty("host", eh)
+                            addProperty("sni", esni)
+                            if (ep != null && ep != pPort) {
+                                addProperty("port", ep)
+                            }
+                        })
+                    }
+                    add("hosts", hostsArr)
+                }
+                if (dailyMb > 0.0 || rawDailyMb != null) {
+                    addProperty("host_daily_mb", dailyMb)
+                }
+                if (dailyMb > 0.0 || rawStrict != null) {
+                    addProperty("strict_daily_quota", strictQuota)
+                }
             }
             ob.add("_proxy", pCfg)
         }
@@ -643,6 +745,198 @@ object UriParser {
             name = name, protocol = "ssh", server = host, port = port,
             rawUri = raw, outboundJson = gson.toJson(ob), subscriptionId = subscriptionId
         )
+    }
+
+    fun exportProfileUri(profile: ServerProfile): String {
+        val ob = runCatching {
+            JsonParser.parseString(profile.outboundJson).takeIf { it.isJsonObject }?.asJsonObject
+        }.getOrNull()
+        val proto = (ob?.get("type")?.takeIf { it.isJsonPrimitive }?.asString ?: profile.protocol).lowercase()
+        if (proto != "ssh" || ob == null) {
+            return profile.rawUri.trim()
+        }
+
+        val server = ob.get("server")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+            ?.takeIf { it.isNotEmpty() } ?: profile.server.trim()
+        if (server.isEmpty()) return profile.rawUri.trim()
+
+        val port = runCatching { ob.get("server_port")?.asInt }.getOrNull()?.takeIf { it in 1..65535 }
+            ?: profile.port.takeIf { it in 1..65535 }
+            ?: 22
+        val user = ob.get("user")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
+        val password = ob.get("password")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
+
+        val sb = StringBuilder("ssh://")
+        if (user.isNotEmpty() || password.isNotEmpty()) {
+            sb.append(urlEncode(user))
+            if (password.isNotEmpty()) {
+                sb.append(':').append(urlEncode(password))
+            }
+            sb.append('@')
+        }
+        if (server.contains(':') && !server.startsWith("[")) {
+            sb.append('[').append(server).append(']')
+        } else {
+            sb.append(server)
+        }
+        sb.append(':').append(port)
+
+        val q = mutableListOf<Pair<String, String>>()
+        val px = ob.get("_proxy")?.takeIf { it.isJsonObject }?.asJsonObject
+        val mode = px?.get("mode")?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.lowercase() ?: "none"
+        if (px != null && mode != "none") {
+            val useTls = px.get("tls")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
+            val defaultPort = when {
+                mode == "socks" -> 1080
+                useTls -> 443
+                else -> 8080
+            }
+            val pPort = runCatching { px.get("port")?.asInt }.getOrNull()?.takeIf { it in 1..65535 } ?: defaultPort
+            val primaryHost = px.get("host")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty().ifEmpty { server }
+            val primarySni = px.get("sni")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+
+            data class ExportHost(val host: String, val sni: String, val port: Int?)
+
+            val hostItems = mutableListOf<ExportHost>()
+            val hostsArr = px.get("hosts")?.takeIf { it.isJsonArray }?.asJsonArray
+            if (hostsArr != null) {
+                for (el in hostsArr) {
+                    when {
+                        el.isJsonObject -> {
+                            val obj = el.asJsonObject
+                            val eh = obj.get("host")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                            if (eh.isNotEmpty()) {
+                                val esni = obj.get("sni")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                                val ep = runCatching { obj.get("port")?.asInt }.getOrNull()?.takeIf { it in 1..65535 }
+                                hostItems.add(ExportHost(eh, esni, ep))
+                            }
+                        }
+                        el.isJsonPrimitive -> {
+                            val (eh, ep) = parseHostPortSpec(el.asString)
+                            if (eh.isNotEmpty()) {
+                                hostItems.add(ExportHost(eh, primarySni, ep))
+                            }
+                        }
+                    }
+                }
+            }
+            if (hostItems.isEmpty()) {
+                hostItems.add(ExportHost(primaryHost, primarySni, null))
+            }
+
+            q.add("proxyMode" to mode)
+            q.add("proxyPort" to pPort.toString())
+
+            val proxyHostStr = hostItems.joinToString(",") { item ->
+                val ep = item.port
+                if (ep != null && ep != pPort) {
+                    if (item.host.contains(':') && !item.host.startsWith("[")) {
+                        "[${item.host}]:$ep"
+                    } else {
+                        "${item.host}:$ep"
+                    }
+                } else {
+                    item.host
+                }
+            }
+            q.add("proxyHost" to proxyHostStr)
+
+            val allSnis = hostItems.map { it.sni }
+            if (allSnis.any { it.isNotEmpty() }) {
+                val distinctSnis = allSnis.distinct()
+                if (distinctSnis.size == 1 && distinctSnis[0].isNotEmpty()) {
+                    q.add("sni" to distinctSnis[0])
+                } else {
+                    q.add("sni" to allSnis.joinToString(","))
+                }
+            }
+
+            if (useTls) {
+                q.add("tls" to "1")
+            }
+            if (px.has("allow_insecure") && px.get("allow_insecure").isJsonPrimitive) {
+                val allowInsecure = runCatching { px.get("allow_insecure").asBoolean }.getOrDefault(false)
+                if (allowInsecure) {
+                    q.add("allowInsecure" to "1")
+                } else if (useTls) {
+                    q.add("allowInsecure" to "0")
+                }
+            }
+
+            val dailyMb = runCatching { px.get("host_daily_mb")?.asDouble }.getOrNull()
+                ?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+            if (dailyMb > 0.0) {
+                val formattedMb = if (dailyMb == dailyMb.toLong().toDouble()) {
+                    dailyMb.toLong().toString()
+                } else {
+                    BigDecimal.valueOf(dailyMb).stripTrailingZeros().toPlainString()
+                }
+                q.add("hostDailyMb" to formattedMb)
+                val strict = if (px.has("strict_daily_quota") && px.get("strict_daily_quota").isJsonPrimitive) {
+                    runCatching { px.get("strict_daily_quota").asBoolean }.getOrDefault(true)
+                } else {
+                    true
+                }
+                q.add("strictQuota" to if (strict) "1" else "0")
+            } else if (px.has("strict_daily_quota") && px.get("strict_daily_quota").isJsonPrimitive) {
+                val strict = runCatching { px.get("strict_daily_quota").asBoolean }.getOrDefault(false)
+                if (strict) {
+                    q.add("strictQuota" to "1")
+                }
+            }
+
+            px.get("payload")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotEmpty() }?.let {
+                q.add("payload" to it)
+            }
+            val hdrObj = px.get("headers")?.takeIf { it.isJsonObject }?.asJsonObject
+            val hostHdr = hdrObj?.entrySet()
+                ?.firstOrNull { it.key.equals("Host", ignoreCase = true) }
+                ?.value?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+            if (!hostHdr.isNullOrEmpty()) {
+                q.add("host" to hostHdr)
+            }
+            px.get("username")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }?.let {
+                q.add("proxyUser" to it)
+            }
+            px.get("password")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotEmpty() }?.let {
+                q.add("proxyPass" to it)
+            }
+            px.get("path")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }?.let {
+                q.add("path" to it)
+            }
+            px.get("fingerprint")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }?.let {
+                q.add("fp" to it)
+            }
+            if (mode == "socks") {
+                px.get("version")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }?.let {
+                    q.add("socksVersion" to it)
+                }
+            }
+        }
+
+        ob.get("private_key")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }?.let {
+            q.add("privateKey" to it)
+        }
+        ob.get("private_key_passphrase")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotEmpty() }?.let {
+            q.add("passphrase" to it)
+        }
+        ob.get("host_key")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?.mapNotNull { it.takeIf { e -> e.isJsonPrimitive }?.asString?.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { q.add("hostKey" to it.joinToString("\n")) }
+        ob.get("client_version")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }?.let {
+            q.add("clientVersion" to it)
+        }
+
+        if (q.isNotEmpty()) {
+            sb.append('?')
+            sb.append(q.joinToString("&") { (k, v) -> "${urlEncode(k)}=${urlEncode(v)}" })
+        }
+        if (profile.name.isNotBlank()) {
+            sb.append('#').append(urlEncode(profile.name))
+        }
+        return sb.toString()
     }
 
     fun pingTarget(profile: ServerProfile): Pair<String, Int> {

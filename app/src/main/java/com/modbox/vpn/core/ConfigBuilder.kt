@@ -689,10 +689,7 @@ object ConfigBuilder {
         }
         val sshProxyMeta = ob.remove("_proxy")?.takeIf { it.isJsonObject }?.asJsonObject
         if (sshProxyMeta != null) {
-            val pm = sshProxyMeta.get("mode")?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.lowercase() ?: "none"
-            if (pm != "none") {
-                sshProxyMeta.get("host")?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf { it.isNotEmpty() }?.let { hosts.add(it) }
-            }
+            extractProxyHosts(sshProxyMeta, hosts)
         }
 
         var sshDetourOutbound: JsonObject? = null
@@ -870,6 +867,43 @@ object ConfigBuilder {
         return entry
     }
 
+    private fun extractHostFromProxySpec(rawSpec: String): String {
+        val s = rawSpec.trim()
+        if (s.isEmpty()) return ""
+        if (s.startsWith("[")) {
+            val closeIdx = s.indexOf(']')
+            if (closeIdx > 1) return s.substring(1, closeIdx).trim()
+        }
+        val colonCount = s.count { it == ':' }
+        if (colonCount == 1) {
+            val idx = s.indexOf(':')
+            val h = s.substring(0, idx).trim()
+            val portStr = s.substring(idx + 1).trim()
+            if (portStr.isNotEmpty() && portStr.all { it.isDigit() }) {
+                return h
+            }
+        }
+        return s.trim('[', ']')
+    }
+
+    private fun extractProxyHosts(px: JsonObject, target: MutableSet<String>) {
+        val pm = px.get("mode")?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.lowercase() ?: "none"
+        if (pm == "none") return
+        px.get("host")?.takeIf { it.isJsonPrimitive }?.asString?.let { raw ->
+            extractHostFromProxySpec(raw).takeIf { it.isNotEmpty() }?.let { target.add(it) }
+        }
+        px.get("hosts")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { elem ->
+            val rawHost = when {
+                elem.isJsonObject -> elem.asJsonObject.get("host")?.takeIf { it.isJsonPrimitive }?.asString
+                elem.isJsonPrimitive -> elem.asString
+                else -> null
+            }
+            if (rawHost != null) {
+                extractHostFromProxySpec(rawHost).takeIf { it.isNotEmpty() }?.let { target.add(it) }
+            }
+        }
+    }
+
     fun extractAllServerHosts(
         profile: ServerProfile,
         engine: EngineSettings,
@@ -898,9 +932,8 @@ object ConfigBuilder {
                     }
                 }
                 val px = ob.get("_proxy")?.takeIf { it.isJsonObject }?.asJsonObject
-                val pm = px?.get("mode")?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.lowercase() ?: "none"
-                if (pm != "none") {
-                    px?.get("host")?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf { it.isNotEmpty() }?.let { hosts.add(it) }
+                if (px != null) {
+                    extractProxyHosts(px, hosts)
                 }
             }
         }

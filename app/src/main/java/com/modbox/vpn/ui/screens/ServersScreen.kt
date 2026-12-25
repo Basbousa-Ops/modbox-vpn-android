@@ -386,11 +386,17 @@ fun ServersScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                                if (profile.rawUri.isNotBlank()) {
+                                val canExportUri = remember(profile.protocol, profile.rawUri) {
+                                    profile.protocol.equals("ssh", ignoreCase = true) || profile.rawUri.isNotBlank()
+                                }
+                                if (canExportUri) {
                                     IconButton(onClick = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("ModBox URI", profile.rawUri))
-                                        onToast(res.getString(R.string.toast_copied_uri))
+                                        val exported = UriParser.exportProfileUri(profile)
+                                        if (exported.isNotBlank()) {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText("ModBox URI", exported))
+                                            onToast(res.getString(R.string.toast_copied_uri))
+                                        }
                                     }) {
                                         Icon(
                                             Icons.Rounded.ContentCopy,
